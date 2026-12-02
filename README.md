@@ -32,31 +32,31 @@
   - **TinyML Gesture AI**, **Wi-Fi/BLE Recon Suite**, and **Q-Link Android Companion** compatibility
 - **New v2.0 Capabilities:**
   - **I2S Polyphonic Synth & Voice Lab:** True 1W speaker output + MEMS microphone audio visualizer / voice notes
-  - **All-in-One Top Hat2-Bus Expansion (No Grove Cable Required):** Single detachable top hat carrying **MicroSD Card Storage**, **BME280**, **QMC5883P Magnetometer**, **MAX30102 Pulse Oximeter**, and a **3-Way Rocker Switch** (`UP` / `OK` / `DOWN`)
+  - **Modular Top Hat2-Bus + Bottom Grove Expansion:**
+    - **Top Hat2-Bus (2.54mm):** **MicroSD Card Storage** + all-digital **3-Way Rocker Switch** (`UP` / `OK` / `DOWN`)
+    - **Bottom Grove (2.0mm):** **External I2C Bus** for **BME280**, **QMC5883P Magnetometer**, and **MAX30102 Pulse Oximeter**
 
 ---
 
-## 📌 Top Hat2-Bus Pin Allocation (`hw_config.h`)
+## 📌 Pin Allocation (`hw_config.h`)
 
-Designed to fit **MicroSD + External I2C + 3-Way Rocker** cleanly onto the top **16-pin Hat2-Bus** without touching ESP32-S3 strapping pins (`GPIO 0`, `GPIO 3`), `UART0` (`GPIO 43/44`), or requiring a bottom Grove connector.
+All-digital layout using **9 clean, non-strapping GPIOs** across the top **Hat2-Bus** (`2.54mm`) and bottom **Grove** (`2.0mm`)—avoiding ESP32-S3 strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GPIO 43/44`), with no resistor ladder required.
 
-| Subsystem | Signal | ESP32-S3 GPIO | Hat2-Bus Pin | Notes |
-| :--- | :--- | :---: | :---: | :--- |
-| **MicroSD (SPI)** | `SD_SCK` | `GPIO 5` | Pin 2 (Right) | Hardware SPI clock |
-| | `SD_CS` | `GPIO 4` | Pin 4 (Right) | Chip Select |
-| | `SD_MISO` | `GPIO 6` | Pin 6 (Right) | Master In Slave Out |
-| | `SD_MOSI` | `GPIO 7` | Pin 8 (Right) | Master Out Slave In |
-| **External I2C** | `EXT_SDA` | `GPIO 1` | Pin 7 (Left) | Shared bus: BME280, QMC5883P, MAX30102 |
-| | `EXT_SCL` | `GPIO 2` | Pin 14 (Right) | Isolated from internal IMU/PMIC I2C |
-| **3-Way Rocker** | `ROCKER_ADC` | `GPIO 8` | Pin 9 (Left) | `ADC1_CH7` (Wi-Fi/BLE safe) resistor ladder |
-| **Power** | `3.3V` / `GND` | `3V3_L2` / `GND` | Pin 13 / Pin 1 (Left) | Regulated 3.3V rail for sensors & pull-up |
+| Subsystem | Signal | ESP32-S3 GPIO | Connector / Pin | Notes |
+| :--- | :--- | :---: | :--- | :--- |
+| **MicroSD (SPI)** | `SD_SCK` | `GPIO 5` | Hat2 Pin 2 (Right) | Hardware SPI clock |
+| | `SD_CS` | `GPIO 4` | Hat2 Pin 4 (Right) | Chip Select |
+| | `SD_MISO` | `GPIO 6` | Hat2 Pin 6 (Right) | Master In Slave Out |
+| | `SD_MOSI` | `GPIO 7` | Hat2 Pin 8 (Right) | Master Out Slave In |
+| **3-Way Rocker** | `BTN_UP` | `GPIO 1` | Hat2 Pin 7 (Left) | `INPUT_PULLUP`, active-low to `GND` |
+| | `BTN_OK` | `GPIO 8` | Hat2 Pin 9 (Left) | `INPUT_PULLUP`, active-low to `GND` |
+| | `BTN_DOWN` | `GPIO 2` | Hat2 Pin 14 (Right) | `INPUT_PULLUP`, active-low to `GND` |
+| **External I2C** | `EXT_SDA` | `GPIO 9` | Grove Pin 3 (White) | Shared bus: BME280, QMC5883P, MAX30102 |
+| | `EXT_SCL` | `GPIO 10` | Grove Pin 4 (Yellow) | Isolated from internal IMU/PMIC I2C |
+| **Power** | `3.3V` / `GND` | `3V3_L2` / `GND` | Hat2 Pin 13 / Pin 1 (Left) | Regulated 3.3V rail for MicroSD & 3.3V sensors |
 
-### 3-Way Rocker 1-Pin Resistor Ladder (`GPIO 8`)
-- Pull `GPIO 8` up to `3V3_L2` through a **`10 kΩ`** resistor, and wire the momentary rocker contacts to `GND`:
-  - **`UP`**: Direct to `GND` (`0 Ω` → `~0 mV`, threshold `< 500 mV`)
-  - **`OK`**: `4.7 kΩ` to `GND` (`~1055 mV`, threshold `500–1500 mV`)
-  - **`DOWN`**: `15 kΩ` (or two `10 kΩ` in series = `20 kΩ`) to `GND` (`~1980–2200 mV`, threshold `1500–2650 mV`)
-  - **`IDLE`**: Open (`3300 mV`, `>= 2650 mV`)
+> [!WARNING]
+> **Grove Power Rail (`EXT_5V`):** Bottom Grove Pin 2 (Red) outputs **5V** when enabled via `M5.Power.setExtOutput(true)`, **not** 3.3V. Only power breakout boards with an onboard 5V→3.3V regulator from Grove Pin 2; feed raw 3.3V sensors (e.g. bare QMC5883P / 3.3V BME280) from Top Hat **`3V3_L2`** (Pin 13 Left).
 
 ---
 
