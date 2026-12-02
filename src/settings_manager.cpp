@@ -6,8 +6,8 @@ SettingsManager settingsManager;
 static Preferences prefs;
 
 void SettingsManager::begin() {
-    data.watch_face   = static_cast<uint8_t>(WatchFace::DIGITAL);
-    data.theme_color  = static_cast<uint8_t>(ThemeColor::CYAN);
+    data.watch_face   = static_cast<uint8_t>(WatchFace::FACE_DIGITAL);
+    data.theme_color  = static_cast<uint8_t>(ThemeColor::THEME_CYAN);
     data.format_24hr  = true;
     data.rotation     = 1;
     data.brightness   = 180;
@@ -29,8 +29,8 @@ void SettingsManager::begin() {
         prefs.end();
     }
 
-    if (data.watch_face >= static_cast<uint8_t>(WatchFace::COUNT)) data.watch_face = 0;
-    if (data.theme_color >= static_cast<uint8_t>(ThemeColor::COUNT)) data.theme_color = 0;
+    if (data.watch_face >= static_cast<uint8_t>(WatchFace::FACE_COUNT)) data.watch_face = 0;
+    if (data.theme_color >= static_cast<uint8_t>(ThemeColor::THEME_COUNT)) data.theme_color = 0;
     if (data.rotation != 1 && data.rotation != 3) data.rotation = 1;
     if (data.brightness < 30) data.brightness = 30;
 }
@@ -51,7 +51,7 @@ void SettingsManager::save() {
 }
 
 void SettingsManager::cycleWatchFace(int delta) {
-    int count = static_cast<int>(WatchFace::COUNT);
+    int count = static_cast<int>(WatchFace::FACE_COUNT);
     int next = (static_cast<int>(data.watch_face) + delta) % count;
     if (next < 0) next += count;
     data.watch_face = static_cast<uint8_t>(next);
@@ -59,7 +59,7 @@ void SettingsManager::cycleWatchFace(int delta) {
 }
 
 void SettingsManager::cycleTheme(int delta) {
-    int count = static_cast<int>(ThemeColor::COUNT);
+    int count = static_cast<int>(ThemeColor::THEME_COUNT);
     int next = (static_cast<int>(data.theme_color) + delta) % count;
     if (next < 0) next += count;
     data.theme_color = static_cast<uint8_t>(next);

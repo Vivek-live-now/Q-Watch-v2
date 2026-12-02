@@ -39,21 +39,21 @@ void DisplayManager::applyRotation() {
 
 uint16_t DisplayManager::accentColor() const {
     switch (static_cast<ThemeColor>(settingsManager.get().theme_color)) {
-        case ThemeColor::GREEN: return M5.Display.color565(0, 255, 110);
-        case ThemeColor::AMBER: return M5.Display.color565(255, 180, 0);
-        case ThemeColor::WHITE: return M5.Display.color565(235, 240, 245);
-        case ThemeColor::CYAN:
-        default:                return M5.Display.color565(0, 235, 255);
+        case ThemeColor::THEME_GREEN: return M5.Display.color565(0, 255, 110);
+        case ThemeColor::THEME_AMBER: return M5.Display.color565(255, 180, 0);
+        case ThemeColor::THEME_WHITE: return M5.Display.color565(235, 240, 245);
+        case ThemeColor::THEME_CYAN:
+        default:                      return M5.Display.color565(0, 235, 255);
     }
 }
 
 uint16_t DisplayManager::dimAccentColor() const {
     switch (static_cast<ThemeColor>(settingsManager.get().theme_color)) {
-        case ThemeColor::GREEN: return M5.Display.color565(0, 95, 45);
-        case ThemeColor::AMBER: return M5.Display.color565(105, 70, 0);
-        case ThemeColor::WHITE: return M5.Display.color565(90, 95, 105);
-        case ThemeColor::CYAN:
-        default:                return M5.Display.color565(0, 95, 110);
+        case ThemeColor::THEME_GREEN: return M5.Display.color565(0, 95, 45);
+        case ThemeColor::THEME_AMBER: return M5.Display.color565(105, 70, 0);
+        case ThemeColor::THEME_WHITE: return M5.Display.color565(90, 95, 105);
+        case ThemeColor::THEME_CYAN:
+        default:                      return M5.Display.color565(0, 95, 110);
     }
 }
 
@@ -233,11 +233,11 @@ void DisplayManager::drawCornerBrackets(uint16_t color) {
 
 void DisplayManager::drawHome() {
     switch (static_cast<WatchFace>(settingsManager.get().watch_face)) {
-        case WatchFace::ANALOG:  drawHomeAnalog(); break;
-        case WatchFace::RETRO:   drawHomeRetro(); break;
-        case WatchFace::MISSION: drawHomeMission(); break;
-        case WatchFace::DIGITAL:
-        default:                 drawHomeDigital(); break;
+        case WatchFace::FACE_ANALOG:  drawHomeAnalog(); break;
+        case WatchFace::FACE_RETRO:   drawHomeRetro(); break;
+        case WatchFace::FACE_MISSION: drawHomeMission(); break;
+        case WatchFace::FACE_DIGITAL:
+        default:                      drawHomeDigital(); break;
     }
 }
 

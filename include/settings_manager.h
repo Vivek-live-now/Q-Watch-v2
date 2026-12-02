@@ -3,19 +3,19 @@
 #include <stdint.h>
 
 enum class WatchFace : uint8_t {
-    DIGITAL = 0,
-    ANALOG  = 1,
-    RETRO   = 2,
-    MISSION = 3,
-    COUNT   = 4
+    FACE_DIGITAL = 0,
+    FACE_ANALOG  = 1,
+    FACE_RETRO   = 2,
+    FACE_MISSION = 3,
+    FACE_COUNT   = 4
 };
 
 enum class ThemeColor : uint8_t {
-    CYAN  = 0,
-    GREEN = 1,
-    AMBER = 2,
-    WHITE = 3,
-    COUNT = 4
+    THEME_CYAN  = 0,
+    THEME_GREEN = 1,
+    THEME_AMBER = 2,
+    THEME_WHITE = 3,
+    THEME_COUNT = 4
 };
 
 struct SettingsData {
