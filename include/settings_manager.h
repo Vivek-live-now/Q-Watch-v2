@@ -28,6 +28,8 @@ struct SettingsData {
     bool    show_date;
     bool    show_battery;
     bool    show_steps;
+    bool    sound_enabled;    // master I2S speaker switch
+    uint8_t volume_pct;       // 0..100
 };
 
 class SettingsManager {

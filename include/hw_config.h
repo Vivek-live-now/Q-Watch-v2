@@ -19,7 +19,7 @@
 #endif
 
 namespace QWatchV2 {
-    constexpr const char* FW_VERSION  = "2.0.0-alpha.1";
+    constexpr const char* FW_VERSION  = "2.0.0-alpha.2";
     constexpr const char* DEVICE_NAME = "Q-Watch v2 (M5StickS3)";
 
     // Landscape display geometry (ST7789P3 1.14" Color IPS, rotation 1 or 3)

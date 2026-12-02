@@ -4,6 +4,10 @@
 #include "power_manager.h"
 #include "imu_manager.h"
 #include "settings_manager.h"
+#include "sound_manager.h"
+#include "timekeeping_manager.h"
+#include "mochi_manager.h"
+#include "wifi_recon.h"
 #include "hw_config.h"
 #include <algorithm>
 #include <cmath>
@@ -12,6 +16,13 @@
 DisplayManager displayManager;
 
 static const char* const MENU_ITEMS[] = {
+    "Dasai Mochi Pet",
+    "Stopwatch",
+    "Countdown Timer",
+    "Alarms",
+    "Audio Jukebox",
+    "MEMS Mic Spectrum",
+    "Wi-Fi Spectrum",
     "Watch Face",
     "Theme Color",
     "Battery & PMIC",
@@ -23,13 +34,14 @@ static const char* const MENU_ITEMS[] = {
 };
 static constexpr int MENU_COUNT = sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0]);
 
-static const char* const FACE_NAMES[] = {"DIGITAL", "ANALOG", "CASIO", "TACTICAL"};
+static const char* const FACE_NAMES[]  = {"DIGITAL", "ANALOG", "CASIO", "TACTICAL"};
 static const char* const THEME_NAMES[] = {"CYAN", "GREEN", "AMBER", "WHITE"};
 
 void DisplayManager::begin() {
     applyRotation();
     canvas.setColorDepth(16);
     canvas.createSprite(QWatchV2::DISPLAY_WIDTH, QWatchV2::DISPLAY_HEIGHT);
+    last_mochi_ms = millis();
     force_redraw = true;
 }
 
@@ -54,6 +66,27 @@ uint16_t DisplayManager::dimAccentColor() const {
         case ThemeColor::THEME_WHITE: return M5.Display.color565(90, 95, 105);
         case ThemeColor::THEME_CYAN:
         default:                      return M5.Display.color565(0, 95, 110);
+    }
+}
+
+void DisplayManager::switchScreen(AppScreen next) {
+    if (screen == AppScreen::MIC_SCOPE && next != AppScreen::MIC_SCOPE) {
+        soundManager.resumeFromMic();
+    }
+    if (screen == AppScreen::WIFI_RECON && next != AppScreen::WIFI_RECON) {
+        wifiRecon.stop();
+    }
+
+    screen = next;
+    force_redraw = true;
+
+    if (next == AppScreen::MIC_SCOPE) {
+        soundManager.suspendForMic();
+    } else if (next == AppScreen::WIFI_RECON) {
+        wifiRecon.startScan();
+    } else if (next == AppScreen::MOCHI) {
+        last_mochi_ms = millis();
+        soundManager.playHappyChirp();
     }
 }
 
@@ -83,17 +116,35 @@ void DisplayManager::handleInput() {
         return;
     }
 
+    // Dismiss ringing alarm or expired timer on any button press
+    if (timekeeping.isAlarmRinging()) {
+        timekeeping.dismissAlarm();
+        soundManager.stop();
+        force_redraw = true;
+        return;
+    }
+    if (timekeeping.timerIsExpired() && screen != AppScreen::TIMER) {
+        timekeeping.timerClearExpired();
+        soundManager.stop();
+        force_redraw = true;
+        return;
+    }
+
     force_redraw = true;
 
     switch (screen) {
         case AppScreen::HOME:
             if (up != BTN_EVT_NONE) {
                 settingsManager.cycleWatchFace(1);
+                soundManager.playNavMove();
             } else if (dn != BTN_EVT_NONE) {
                 settingsManager.cycleTheme(1);
+                soundManager.playNavMove();
             } else if (ok != BTN_EVT_NONE) {
-                screen = AppScreen::MENU;
+                soundManager.playNavSelect();
+                switchScreen(AppScreen::MENU);
             } else if (cancel != BTN_EVT_NONE) {
+                soundManager.playNavBack();
                 powerManager.setDimmed(true);
             }
             break;
@@ -101,27 +152,149 @@ void DisplayManager::handleInput() {
         case AppScreen::MENU:
             if (up != BTN_EVT_NONE) {
                 menu_idx = (menu_idx - 1 + MENU_COUNT) % MENU_COUNT;
+                soundManager.playNavMove();
             } else if (dn != BTN_EVT_NONE) {
                 menu_idx = (menu_idx + 1) % MENU_COUNT;
+                soundManager.playNavMove();
             } else if (cancel != BTN_EVT_NONE) {
-                screen = AppScreen::HOME;
+                soundManager.playNavBack();
+                switchScreen(AppScreen::HOME);
             } else if (ok != BTN_EVT_NONE) {
+                soundManager.playNavSelect();
                 switch (menu_idx) {
-                    case 0: settingsManager.cycleWatchFace(1); break;
-                    case 1: settingsManager.cycleTheme(1); break;
-                    case 2: screen = AppScreen::BATTERY; break;
-                    case 3: screen = AppScreen::IMU; break;
-                    case 4: enterTimeEdit(); screen = AppScreen::TIME_SET; break;
-                    case 5:
+                    case 0:  switchScreen(AppScreen::MOCHI); break;
+                    case 1:  switchScreen(AppScreen::STOPWATCH); break;
+                    case 2:  switchScreen(AppScreen::TIMER); break;
+                    case 3:  switchScreen(AppScreen::ALARMS); break;
+                    case 4:  switchScreen(AppScreen::JUKEBOX); break;
+                    case 5:  switchScreen(AppScreen::MIC_SCOPE); break;
+                    case 6:  switchScreen(AppScreen::WIFI_RECON); break;
+                    case 7:  settingsManager.cycleWatchFace(1); break;
+                    case 8:  settingsManager.cycleTheme(1); break;
+                    case 9:  switchScreen(AppScreen::BATTERY); break;
+                    case 10: switchScreen(AppScreen::IMU); break;
+                    case 11: enterTimeEdit(); switchScreen(AppScreen::TIME_SET); break;
+                    case 12:
                         settingsManager.get().format_24hr = !settingsManager.get().format_24hr;
                         settingsManager.save();
                         break;
-                    case 6:
+                    case 13:
                         settingsManager.toggleRotation();
                         applyRotation();
                         break;
-                    case 7: screen = AppScreen::ABOUT; break;
+                    case 14: switchScreen(AppScreen::ABOUT); break;
                 }
+            }
+            break;
+
+        case AppScreen::MOCHI:
+            if (up != BTN_EVT_NONE) {
+                mochiManager.pet();
+            } else if (dn != BTN_EVT_NONE) {
+                mochiManager.nextEmote();
+            } else if (ok != BTN_EVT_NONE) {
+                mochiManager.nextHelmet();
+            } else if (cancel != BTN_EVT_NONE) {
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
+            }
+            break;
+
+        case AppScreen::STOPWATCH:
+            if (up != BTN_EVT_NONE) {
+                timekeeping.swStartPause();
+                soundManager.playNavSelect();
+            } else if (dn != BTN_EVT_NONE) {
+                if (timekeeping.swIsRunning()) {
+                    timekeeping.swLap();
+                } else {
+                    timekeeping.swReset();
+                }
+                soundManager.playNavMove();
+            } else if (ok != BTN_EVT_NONE) {
+                timekeeping.swReset();
+                soundManager.playNavBack();
+            } else if (cancel != BTN_EVT_NONE) {
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
+            }
+            break;
+
+        case AppScreen::TIMER:
+            if (up != BTN_EVT_NONE) {
+                timekeeping.timerStartPause();
+                soundManager.playNavSelect();
+            } else if (dn != BTN_EVT_NONE) {
+                timekeeping.timerNextPreset();
+                soundManager.playNavMove();
+            } else if (ok != BTN_EVT_NONE) {
+                timekeeping.timerReset();
+                soundManager.playNavBack();
+            } else if (cancel != BTN_EVT_NONE) {
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
+            }
+            break;
+
+        case AppScreen::ALARMS:
+            if (up != BTN_EVT_NONE) {
+                alarm_sel = (alarm_sel + 1) % TimekeepingManager::ALARM_COUNT;
+                soundManager.playNavMove();
+            } else if (dn != BTN_EVT_NONE) {
+                timekeeping.toggleAlarm(alarm_sel);
+                soundManager.playNavSelect();
+            } else if (ok != BTN_EVT_NONE) {
+                AlarmEntry& a = timekeeping.getAlarm(alarm_sel);
+                int total_m = a.hour * 60 + a.minute + 30;
+                timekeeping.setAlarmTime(alarm_sel, (total_m / 60) % 24, total_m % 60);
+                soundManager.playNavMove();
+            } else if (cancel != BTN_EVT_NONE) {
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
+            }
+            break;
+
+        case AppScreen::JUKEBOX:
+            if (up != BTN_EVT_NONE) {
+                if (soundManager.isPlaying()) {
+                    soundManager.stop();
+                } else {
+                    soundManager.playTuneByIdx(jukebox_sel);
+                }
+            } else if (dn != BTN_EVT_NONE) {
+                jukebox_sel = (jukebox_sel + 1) % SoundManager::TUNE_COUNT;
+                soundManager.playTuneByIdx(jukebox_sel);
+            } else if (ok != BTN_EVT_NONE) {
+                uint8_t next_vol = soundManager.getVolumePct() + 20;
+                if (next_vol > 100) next_vol = 0;
+                soundManager.setEnabled(next_vol > 0);
+                soundManager.setVolumePct(next_vol);
+            } else if (cancel != BTN_EVT_NONE) {
+                soundManager.stop();
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
+            }
+            break;
+
+        case AppScreen::MIC_SCOPE:
+            if (up != BTN_EVT_NONE || dn != BTN_EVT_NONE) {
+                mic_waveform_mode = !mic_waveform_mode;
+            } else if (ok != BTN_EVT_NONE || cancel != BTN_EVT_NONE) {
+                switchScreen(AppScreen::MENU);
+                soundManager.playNavBack();
+            }
+            break;
+
+        case AppScreen::WIFI_RECON:
+            if (up != BTN_EVT_NONE) {
+                wifiRecon.startScan();
+                soundManager.playNavSelect();
+            } else if (dn != BTN_EVT_NONE) {
+                wifi_list_mode = !wifi_list_mode;
+                soundManager.playNavMove();
+            } else if (ok != BTN_EVT_NONE || cancel != BTN_EVT_NONE) {
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
             }
             break;
 
@@ -131,21 +304,26 @@ void DisplayManager::handleInput() {
                 settingsManager.get().brightness = static_cast<uint8_t>(std::min(255, b));
                 settingsManager.save();
                 powerManager.applyBrightness(settingsManager.get().brightness);
+                soundManager.playNavMove();
             } else if (dn != BTN_EVT_NONE) {
                 int b = settingsManager.get().brightness - 25;
                 settingsManager.get().brightness = static_cast<uint8_t>(std::max(30, b));
                 settingsManager.save();
                 powerManager.applyBrightness(settingsManager.get().brightness);
+                soundManager.playNavMove();
             } else if (cancel != BTN_EVT_NONE || ok != BTN_EVT_NONE) {
-                screen = AppScreen::MENU;
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
             }
             break;
 
         case AppScreen::IMU:
             if (ok != BTN_EVT_NONE) {
                 imuManager.resetSteps();
+                soundManager.playNavSelect();
             } else if (cancel != BTN_EVT_NONE) {
-                screen = AppScreen::MENU;
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
             }
             break;
 
@@ -159,9 +337,10 @@ void DisplayManager::handleInput() {
                     case 4: edit_y = (edit_y >= 2035) ? 2024 : (edit_y + 1); break;
                     case 5:
                         qclock.setManualTime(edit_h, edit_m, 0, edit_d, edit_mo, edit_y);
-                        screen = AppScreen::MENU;
+                        switchScreen(AppScreen::MENU);
                         break;
                 }
+                soundManager.playNavMove();
             } else if (dn != BTN_EVT_NONE) {
                 switch (time_edit_field) {
                     case 0: edit_h = (edit_h + 23) % 24; break;
@@ -171,24 +350,29 @@ void DisplayManager::handleInput() {
                     case 4: edit_y = (edit_y <= 2024) ? 2035 : (edit_y - 1); break;
                     case 5:
                         qclock.setManualTime(edit_h, edit_m, 0, edit_d, edit_mo, edit_y);
-                        screen = AppScreen::MENU;
+                        switchScreen(AppScreen::MENU);
                         break;
                 }
+                soundManager.playNavMove();
             } else if (ok != BTN_EVT_NONE) {
                 if (time_edit_field == 5) {
                     qclock.setManualTime(edit_h, edit_m, 0, edit_d, edit_mo, edit_y);
-                    screen = AppScreen::MENU;
+                    soundManager.playQBranch();
+                    switchScreen(AppScreen::MENU);
                 } else {
                     time_edit_field = (time_edit_field + 1) % 6;
+                    soundManager.playNavSelect();
                 }
             } else if (cancel != BTN_EVT_NONE) {
-                screen = AppScreen::MENU;
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
             }
             break;
 
         case AppScreen::ABOUT:
             if (cancel != BTN_EVT_NONE || ok != BTN_EVT_NONE) {
-                screen = AppScreen::MENU;
+                soundManager.playNavBack();
+                switchScreen(AppScreen::MENU);
             }
             break;
     }
@@ -198,7 +382,19 @@ void DisplayManager::render() {
     if (powerManager.isDimmed()) return;
 
     uint32_t now = millis();
-    uint32_t interval = (screen == AppScreen::IMU) ? 60 : 200;
+    if (screen == AppScreen::MOCHI) {
+        float dt = (now - last_mochi_ms) / 1000.0f;
+        last_mochi_ms = now;
+        mochiManager.update(std::min(0.1f, std::max(0.01f, dt)));
+    }
+
+    uint32_t interval = 200;
+    if (screen == AppScreen::MOCHI || screen == AppScreen::MIC_SCOPE || screen == AppScreen::STOPWATCH) {
+        interval = 40;
+    } else if (screen == AppScreen::IMU || screen == AppScreen::WIFI_RECON) {
+        interval = 80;
+    }
+
     if (!force_redraw && (now - last_render_ms < interval)) return;
     last_render_ms = now;
     force_redraw = false;
@@ -206,12 +402,30 @@ void DisplayManager::render() {
     canvas.fillSprite(TFT_BLACK);
 
     switch (screen) {
-        case AppScreen::HOME:     drawHome(); break;
-        case AppScreen::MENU:     drawMenu(); break;
-        case AppScreen::BATTERY:  drawBattery(); break;
-        case AppScreen::IMU:      drawImu(); break;
-        case AppScreen::TIME_SET: drawTimeSet(); break;
-        case AppScreen::ABOUT:    drawAbout(); break;
+        case AppScreen::HOME:       drawHome(); break;
+        case AppScreen::MENU:       drawMenu(); break;
+        case AppScreen::MOCHI:      drawMochi(); break;
+        case AppScreen::STOPWATCH:  drawStopwatch(); break;
+        case AppScreen::TIMER:      drawTimer(); break;
+        case AppScreen::ALARMS:     drawAlarms(); break;
+        case AppScreen::JUKEBOX:    drawJukebox(); break;
+        case AppScreen::MIC_SCOPE:  drawMicScope(); break;
+        case AppScreen::WIFI_RECON: drawWifiRecon(); break;
+        case AppScreen::BATTERY:    drawBattery(); break;
+        case AppScreen::IMU:        drawImu(); break;
+        case AppScreen::TIME_SET:   drawTimeSet(); break;
+        case AppScreen::ABOUT:      drawAbout(); break;
+    }
+
+    // Ringing alarm overlay banner
+    if (timekeeping.isAlarmRinging()) {
+        canvas.fillRoundRect(20, 44, 200, 48, 6, TFT_RED);
+        canvas.drawRoundRect(20, 44, 200, 48, 6, TFT_WHITE);
+        canvas.setFont(&fonts::Font4);
+        canvas.setTextSize(1);
+        canvas.setTextColor(TFT_WHITE, TFT_RED);
+        canvas.setTextDatum(middle_center);
+        canvas.drawString("ALARM RINGING!", 120, 68);
     }
 
     canvas.pushSprite(0, 0);
@@ -248,7 +462,6 @@ void DisplayManager::drawHomeDigital() {
 
     drawCornerBrackets(dim);
 
-    // Top bar
     canvas.setFont(&fonts::Font2);
     canvas.setTextSize(1);
     canvas.setTextColor(acc, TFT_BLACK);
@@ -271,7 +484,6 @@ void DisplayManager::drawHomeDigital() {
 
     canvas.drawFastHLine(8, 25, 224, dim);
 
-    // Main time
     char t_buf[16];
     qclock.getTimeStr(t_buf, sizeof(t_buf), s.format_24hr);
     canvas.setFont(&fonts::Font4);
@@ -280,7 +492,6 @@ void DisplayManager::drawHomeDigital() {
     canvas.setTextDatum(middle_center);
     canvas.drawString(t_buf, s.format_24hr ? 105 : 98, 66);
 
-    // Seconds badge
     char sec_buf[8];
     qclock.getSecondsStr(sec_buf, sizeof(sec_buf));
     canvas.setFont(&fonts::Font4);
@@ -291,7 +502,6 @@ void DisplayManager::drawHomeDigital() {
 
     canvas.drawFastHLine(8, 108, 224, dim);
 
-    // Footer telemetry
     canvas.setFont(&fonts::Font2);
     canvas.setTextSize(1);
     canvas.setTextColor(acc, TFT_BLACK);
@@ -315,7 +525,6 @@ void DisplayManager::drawHomeAnalog() {
 
     canvas.drawCircle(cx, cy, r_outer + 2, dim);
 
-    // 12 hour ticks
     for (int i = 0; i < 12; i++) {
         float ang = i * 30.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
         float r_in = (i % 3 == 0) ? 46.0f : 52.0f;
@@ -326,19 +535,16 @@ void DisplayManager::drawHomeAnalog() {
         canvas.drawLine(x1, y1, x2, y2, (i % 3 == 0) ? acc : TFT_LIGHTGREY);
     }
 
-    // Hour hand
     float h_ang = ((qclock.getHour() % 12) + qclock.getMinute() / 60.0f) * 30.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
     int hx = cx + static_cast<int>(cosf(h_ang) * 30.0f);
     int hy = cy + static_cast<int>(sinf(h_ang) * 30.0f);
     canvas.drawWideLine(cx, cy, hx, hy, 3, TFT_WHITE);
 
-    // Minute hand
     float m_ang = (qclock.getMinute() + qclock.getSecond() / 60.0f) * 6.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
     int mx = cx + static_cast<int>(cosf(m_ang) * 44.0f);
     int my = cy + static_cast<int>(sinf(m_ang) * 44.0f);
     canvas.drawWideLine(cx, cy, mx, my, 2, TFT_WHITE);
 
-    // Second hand
     float s_ang = qclock.getSecond() * 6.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
     int sx = cx + static_cast<int>(cosf(s_ang) * 50.0f);
     int sy = cy + static_cast<int>(sinf(s_ang) * 50.0f);
@@ -346,7 +552,6 @@ void DisplayManager::drawHomeAnalog() {
 
     canvas.fillCircle(cx, cy, 4, acc);
 
-    // Side widgets
     canvas.setFont(&fonts::Font2);
     canvas.setTextSize(1);
     canvas.setTextColor(acc, TFT_BLACK);
@@ -377,7 +582,6 @@ void DisplayManager::drawHomeRetro() {
     canvas.drawRect(2, 2, 236, 131, acc);
     canvas.drawRect(5, 5, 230, 125, dim);
 
-    // Top DOW pill strip
     static const char* const DOW2[] = {"SU", "MO", "TU", "WE", "TH", "FR", "SA"};
     int cur_dow = qclock.getDayOfWeek();
     canvas.setFont(&fonts::Font2);
@@ -401,7 +605,6 @@ void DisplayManager::drawHomeRetro() {
 
     canvas.drawFastHLine(8, 32, 224, dim);
 
-    // Large Casio-style digits
     char t_buf[16];
     qclock.getTimeStr(t_buf, sizeof(t_buf), s.format_24hr);
     canvas.setFont(&fonts::Font4);
@@ -410,7 +613,6 @@ void DisplayManager::drawHomeRetro() {
     canvas.setTextDatum(middle_left);
     canvas.drawString(t_buf, 14, 68);
 
-    // Seconds box
     canvas.drawRect(184, 46, 44, 34, acc);
     char sec_buf[8];
     qclock.getSecondsStr(sec_buf, sizeof(sec_buf));
@@ -422,7 +624,6 @@ void DisplayManager::drawHomeRetro() {
 
     canvas.drawFastHLine(8, 102, 224, dim);
 
-    // Bottom strip
     canvas.setFont(&fonts::Font2);
     canvas.setTextSize(1);
     canvas.setTextColor(acc, TFT_BLACK);
@@ -450,7 +651,6 @@ void DisplayManager::drawHomeMission() {
 
     drawCornerBrackets(acc);
 
-    // Top tactical telemetry bar
     canvas.setFont(&fonts::Font2);
     canvas.setTextSize(1);
     canvas.setTextColor(acc, TFT_BLACK);
@@ -467,7 +667,6 @@ void DisplayManager::drawHomeMission() {
 
     canvas.drawFastHLine(8, 25, 224, dim);
 
-    // Military HH:MM:SS
     char mil_buf[16];
     snprintf(mil_buf, sizeof(mil_buf), "%02d:%02d:%02d",
              qclock.getHour(), qclock.getMinute(), qclock.getSecond());
@@ -477,7 +676,6 @@ void DisplayManager::drawHomeMission() {
     canvas.setTextDatum(middle_center);
     canvas.drawString(mil_buf, 120, 50);
 
-    // Step goal progress bar
     uint32_t stp = imuManager.getSteps();
     uint32_t goal = s.step_goal > 0 ? s.step_goal : 10000;
     char stp_buf[32];
@@ -496,7 +694,17 @@ void DisplayManager::drawHomeMission() {
     canvas.drawFastHLine(8, 108, 224, dim);
 
     canvas.setTextDatum(bottom_left);
-    canvas.drawString("OP: MISSION READY", 10, 128);
+    if (timekeeping.swIsRunning()) {
+        canvas.drawString("OP: SW RUNNING", 10, 128);
+    } else if (timekeeping.timerIsRunning()) {
+        char op_buf[24];
+        uint32_t rem = timekeeping.timerRemainingSec();
+        snprintf(op_buf, sizeof(op_buf), "OP: TMR %02lu:%02lu",
+                 (unsigned long)(rem / 60), (unsigned long)(rem % 60));
+        canvas.drawString(op_buf, 10, 128);
+    } else {
+        canvas.drawString("OP: MISSION READY", 10, 128);
+    }
 
     char d_buf[20];
     qclock.getDateStr(d_buf, sizeof(d_buf));
@@ -536,13 +744,12 @@ void DisplayManager::drawMenu() {
         canvas.setTextDatum(middle_left);
         canvas.drawString(MENU_ITEMS[idx], 12, y + 9);
 
-        // Inline current value tag
         const char* val = nullptr;
         char rot_buf[8];
-        if (idx == 0) val = FACE_NAMES[s.watch_face];
-        else if (idx == 1) val = THEME_NAMES[s.theme_color];
-        else if (idx == 5) val = s.format_24hr ? "24H" : "12H";
-        else if (idx == 6) {
+        if (idx == 7) val = FACE_NAMES[s.watch_face];
+        else if (idx == 8) val = THEME_NAMES[s.theme_color];
+        else if (idx == 12) val = s.format_24hr ? "24H" : "12H";
+        else if (idx == 13) {
             snprintf(rot_buf, sizeof(rot_buf), "R%d", s.rotation);
             val = rot_buf;
         }
@@ -551,6 +758,272 @@ void DisplayManager::drawMenu() {
             canvas.drawString(val, 228, y + 9);
         }
     }
+}
+
+void DisplayManager::drawMochi() {
+    mochiManager.render(canvas, accentColor());
+}
+
+void DisplayManager::drawStopwatch() {
+    uint16_t acc = accentColor();
+    uint16_t dim = dimAccentColor();
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(top_left);
+    canvas.drawString("CHRONOGRAPH", 8, 6);
+    canvas.setTextDatum(top_right);
+    canvas.drawString(timekeeping.swIsRunning() ? "RUN" : "IDLE", 232, 6);
+    canvas.drawFastHLine(6, 24, 228, dim);
+
+    uint32_t ms = timekeeping.swElapsedMs();
+    uint32_t total_s = ms / 1000;
+    uint32_t mins = total_s / 60;
+    uint32_t secs = total_s % 60;
+    uint32_t cs = (ms % 1000) / 10;
+
+    char buf[20];
+    snprintf(buf, sizeof(buf), "%02lu:%02lu.%02lu",
+             (unsigned long)mins, (unsigned long)secs, (unsigned long)cs);
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextSize(1);
+    canvas.setTextColor(TFT_WHITE, TFT_BLACK);
+    canvas.setTextDatum(middle_center);
+    canvas.drawString(buf, 120, 48);
+
+    // Recent laps
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextDatum(top_left);
+    int laps = timekeeping.swLapCount();
+    int show = std::min(2, laps);
+    for (int i = 0; i < show; i++) {
+        int idx = laps - 1 - i;
+        StopwatchLap lp = timekeeping.swGetLap(idx);
+        uint32_t lm = lp.lap_ms / 1000;
+        snprintf(buf, sizeof(buf), "L%d  %02lu:%02lu.%02lu", idx + 1,
+                 (unsigned long)(lm / 60), (unsigned long)(lm % 60), (unsigned long)((lp.lap_ms % 1000) / 10));
+        canvas.setTextColor(acc, TFT_BLACK);
+        canvas.drawString(buf, 16, 72 + i * 18);
+    }
+
+    canvas.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    canvas.setTextDatum(bottom_left);
+    canvas.drawString("A:Start/Stop  B:Lap/Rst  HoldA:Rst", 6, 131);
+}
+
+void DisplayManager::drawTimer() {
+    uint16_t acc = accentColor();
+    uint16_t dim = dimAccentColor();
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(top_left);
+    canvas.drawString("COUNTDOWN TIMER", 8, 6);
+    canvas.drawFastHLine(6, 24, 228, dim);
+
+    uint32_t rem = timekeeping.timerRemainingSec();
+    uint32_t dur = std::max<uint32_t>(1, timekeeping.timerDurationSec());
+
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%02lu:%02lu", (unsigned long)(rem / 60), (unsigned long)(rem % 60));
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextSize(2);
+    canvas.setTextColor(timekeeping.timerIsExpired() ? TFT_RED : TFT_WHITE, TFT_BLACK);
+    canvas.setTextDatum(middle_center);
+    canvas.drawString(buf, 120, 58);
+
+    canvas.drawRect(14, 92, 212, 12, acc);
+    int w = static_cast<int>((rem * 208) / dur);
+    if (w > 0) {
+        canvas.fillRect(16, 94, w, 8, timekeeping.timerIsExpired() ? TFT_RED : acc);
+    }
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(bottom_left);
+    canvas.drawString("A:Start/Stop  B:Preset  HoldA:Rst", 6, 131);
+}
+
+void DisplayManager::drawAlarms() {
+    uint16_t acc = accentColor();
+    uint16_t dim = dimAccentColor();
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(top_left);
+    canvas.drawString("ALARMS", 8, 6);
+    canvas.drawFastHLine(6, 24, 228, dim);
+
+    for (int i = 0; i < TimekeepingManager::ALARM_COUNT; i++) {
+        const AlarmEntry& a = timekeeping.getAlarm(i);
+        int y = 32 + i * 26;
+        bool sel = (i == alarm_sel);
+
+        if (sel) {
+            canvas.fillRoundRect(8, y, 224, 22, 4, acc);
+            canvas.setTextColor(TFT_BLACK, acc);
+        } else {
+            canvas.drawRoundRect(8, y, 224, 22, 4, dim);
+            canvas.setTextColor(TFT_WHITE, TFT_BLACK);
+        }
+
+        char buf[32];
+        snprintf(buf, sizeof(buf), "Alarm %d    %02u:%02u", i + 1, a.hour, a.minute);
+        canvas.setTextDatum(middle_left);
+        canvas.drawString(buf, 16, y + 11);
+
+        canvas.setTextDatum(middle_right);
+        canvas.drawString(a.enabled ? "ON" : "OFF", 224, y + 11);
+    }
+
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(bottom_left);
+    canvas.drawString("A:Next  B:Toggle  HoldA:+30m", 8, 131);
+}
+
+void DisplayManager::drawJukebox() {
+    uint16_t acc = accentColor();
+    uint16_t dim = dimAccentColor();
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(top_left);
+    canvas.drawString("I2S JUKEBOX (1W SPK)", 8, 6);
+    canvas.setTextDatum(top_right);
+    char vol_buf[16];
+    snprintf(vol_buf, sizeof(vol_buf), "VOL %u%%", soundManager.isEnabled() ? soundManager.getVolumePct() : 0);
+    canvas.drawString(vol_buf, 232, 6);
+    canvas.drawFastHLine(6, 24, 228, dim);
+
+    canvas.setFont(&fonts::Font4);
+    canvas.setTextSize(1);
+    canvas.setTextColor(TFT_WHITE, TFT_BLACK);
+    canvas.setTextDatum(middle_center);
+    canvas.drawString(soundManager.getTuneName(jukebox_sel), 120, 56);
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(soundManager.isPlaying() ? TFT_GREEN : acc, TFT_BLACK);
+    canvas.drawString(soundManager.isPlaying() ? ">> PLAYING <<" : "[STOPPED]", 120, 86);
+
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(bottom_left);
+    canvas.drawString("A:Play/Stop  B:Next  HoldA:Vol", 8, 131);
+}
+
+void DisplayManager::drawMicScope() {
+    uint16_t acc = accentColor();
+    uint16_t dim = dimAccentColor();
+
+    if (M5.Mic.isEnabled() && (millis() - last_mic_ms >= 20)) {
+        last_mic_ms = millis();
+        if (M5.Mic.record(mic_samples, 256, 16000)) {
+            if (!mic_waveform_mode) {
+                // 16-bin DFT over first 128 samples (~125 Hz .. ~2000 Hz)
+                const int N = 128;
+                for (int k = 1; k <= 16; k++) {
+                    float re = 0.0f, im = 0.0f;
+                    float w = 2.0f * 3.14159265f * k / N;
+                    for (int n = 0; n < N; n++) {
+                        float x = static_cast<float>(mic_samples[n]) / 32768.0f;
+                        re += x * cosf(w * n);
+                        im -= x * sinf(w * n);
+                    }
+                    float mag = sqrtf(re * re + im * im) * 1.4f;
+                    float clamped = std::min(1.0f, mag);
+                    mic_bands[k - 1] = mic_bands[k - 1] * 0.45f + clamped * 0.55f;
+                }
+            }
+        }
+    }
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(top_left);
+    canvas.drawString(mic_waveform_mode ? "MIC WAVEFORM" : "MIC SPECTRUM (MEMS)", 8, 6);
+    canvas.drawFastHLine(6, 24, 228, dim);
+
+    if (mic_waveform_mode) {
+        int prev_y = 75;
+        for (int x = 0; x < 224; x++) {
+            int s = mic_samples[x];
+            int y = 75 + std::max(-42, std::min(42, s / 400));
+            if (x > 0) canvas.drawLine(8 + x - 1, prev_y, 8 + x, y, acc);
+            prev_y = y;
+        }
+    } else {
+        for (int i = 0; i < 16; i++) {
+            int h = static_cast<int>(mic_bands[i] * 82.0f);
+            int x = 10 + i * 14;
+            uint16_t bar_col = (h > 62) ? TFT_RED : ((h > 36) ? TFT_YELLOW : acc);
+            if (h > 0) {
+                canvas.fillRect(x, 112 - h, 10, h, bar_col);
+            }
+            canvas.drawFastHLine(x, 113, 10, dim);
+        }
+    }
+
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(bottom_left);
+    canvas.drawString("A/B:Mode   Hold A/B:Back", 8, 132);
+}
+
+void DisplayManager::drawWifiRecon() {
+    uint16_t acc = accentColor();
+    uint16_t dim = dimAccentColor();
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(top_left);
+    char hdr[32];
+    snprintf(hdr, sizeof(hdr), "WIFI 2.4G (%d AP)", wifiRecon.getApCount());
+    canvas.drawString(hdr, 8, 6);
+    canvas.setTextDatum(top_right);
+    canvas.drawString(wifiRecon.isScanning() ? "SCANNING..." : "READY", 232, 6);
+    canvas.drawFastHLine(6, 24, 228, dim);
+
+    if (wifi_list_mode) {
+        int cnt = std::min(4, wifiRecon.getApCount());
+        if (cnt == 0) {
+            canvas.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+            canvas.setTextDatum(middle_center);
+            canvas.drawString(wifiRecon.isScanning() ? "Scanning 2.4 GHz..." : "No APs found", 120, 72);
+        } else {
+            for (int i = 0; i < cnt; i++) {
+                const auto& ap = wifiRecon.getAp(i);
+                int y = 30 + i * 21;
+                canvas.setTextColor(TFT_WHITE, TFT_BLACK);
+                canvas.setTextDatum(top_left);
+                char line[24];
+                snprintf(line, sizeof(line), "%.16s", ap.ssid);
+                canvas.drawString(line, 8, y);
+
+                canvas.setTextColor(ap.open ? TFT_YELLOW : acc, TFT_BLACK);
+                canvas.setTextDatum(top_right);
+                snprintf(line, sizeof(line), "C%u %lddB", ap.channel, (long)ap.rssi);
+                canvas.drawString(line, 232, y);
+            }
+        }
+    } else {
+        for (int ch = 1; ch <= 14; ch++) {
+            int val = wifiRecon.getChannelDensity(ch);
+            int h = (val * 72) / 100;
+            int x = 10 + (ch - 1) * 16;
+            uint16_t col = (val > 70) ? TFT_RED : ((val > 45) ? TFT_YELLOW : acc);
+            if (h > 0) canvas.fillRect(x, 102 - h, 11, h, col);
+            canvas.drawFastHLine(x, 103, 11, dim);
+            canvas.setFont(&fonts::Font0);
+            canvas.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+            canvas.setTextDatum(top_center);
+            char cbuf[4];
+            snprintf(cbuf, sizeof(cbuf), "%d", ch);
+            canvas.drawString(cbuf, x + 5, 106);
+        }
+    }
+
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextColor(acc, TFT_BLACK);
+    canvas.setTextDatum(bottom_left);
+    canvas.drawString("A:Scan  B:View  HoldA/B:Back", 8, 132);
 }
 
 void DisplayManager::drawBattery() {
@@ -567,7 +1040,6 @@ void DisplayManager::drawBattery() {
     int mv  = powerManager.getBatteryMilliVolts();
     bool chg = powerManager.isCharging();
 
-    // Battery icon
     canvas.drawRect(14, 38, 86, 40, acc);
     canvas.fillRect(100, 50, 6, 16, acc);
     int fill_w = (pct * 80) / 100;

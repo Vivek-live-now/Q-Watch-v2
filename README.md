@@ -4,19 +4,21 @@
 > Successor to [**Q-Watch v1**](https://github.com/Vivek-live-now/Q-Watch) — engineered for the **M5Stack M5StickS3** (**ESP32-S3-PICO-1-N8R8**, 8MB Flash, 8MB PSRAM, 1.14" 135×240 Color IPS, ES8311 I2S Audio + 1W Speaker, MEMS Mic, BMI270 IMU, RX8130 RTC, and IR Transceiver) with modular Top Hat2-Bus + Grove expansion.
 
 > [!NOTE]
-> **Phase 1 Active (Zero-Soldering Core Bring-Up):**  
-> Runs directly on a stock **M5StickS3** over USB-C using onboard buttons (`BtnA` / `BtnB`), `ST7789P3` color IPS (`M5Canvas` double-buffered), `RX8130` hardware RTC, `M5PM1` battery telemetry, and `BMI270` IMU/pedometer.
+> **Zero-Soldering Firmware Ready (`v2.0.0-alpha.2`):**  
+> Runs directly on a stock **M5StickS3** over USB-C using onboard `BtnA` / `BtnB`, `ST7789P3` color IPS (`M5Canvas` double-buffered), `RX8130` hardware RTC, `M5PM1` PMIC, `BMI270` IMU, `ES8311` 1W I2S speaker, MEMS mic, and Wi-Fi radio.
 
 ---
 
-## ✨ Implemented in Phase 1 (Zero Soldering)
+## ✨ Implemented Features (Zero Soldering)
 
 - **4 Color Watch Faces:** Digital Tactical, Analog Dial, Retro Casio LCD, and Tactical 007 HUD (`OP: MISSION READY`)
 - **4 Selectable Color Themes:** Cyan, Matrix Green, Tactical Amber, Stealth White (persisted in NVS `Preferences`)
-- **Hardware RTC (`RX8130`):** Persistent clock & date with an on-watch `Set Time & Date` editor and `24h / 12h` toggle
-- **PMIC Power & Brightness (`M5PM1`):** Live battery percentage, voltage (`V`), charging status, and adjustable IPS brightness
-- **Onboard IMU & Pedometer (`BMI270`):** Live Pitch/Roll/Accel/Gyro telemetry screen + background step counter
-- **Screen Orientation Flip:** Toggle landscape rotation (`R1` ↔ `R3`) for left/right wrist wear
+- **Color Dasai Mochi Pet:** 14 moods, 5 color helmets (`CLASSIC`, `GUNDAM`, `CYBER`, `NEKO`, `TACTICAL`), live `BMI270` IMU pupil gaze tracking, shake-to-dizzy, petting hearts & XP leveling
+- **Clock Suite:** Chronograph Stopwatch (8 split laps), Countdown Timer (1m–30m presets + I2S alert), and 3 persistent Alarms
+- **I2S Audio Jukebox (`1W` Speaker):** Chiptune SFX, boot chime, UI navigation clicks, and 5 built-in tunes (`Super Mario`, `Merry Xmas`, `Happy Birthday`, `Tetris`, `Star Wars`)
+- **MEMS Mic Live Visualizer:** 16-band frequency spectrum & live waveform oscilloscope (cleanly suspends/resumes shared I2S speaker)
+- **Wi-Fi 2.4 GHz Recon:** Live 14-channel spectrum analyzer and AP RSSI scanner
+- **Hardware RTC, PMIC & IMU:** On-watch `Set Time & Date`, `24h / 12h` toggle, battery voltage/charging HUD, brightness control, live `BMI270` telemetry + pedometer, and screen orientation flip (`R1` ↔ `R3`)
 
 ### Zero-Solder Onboard Controls (`BtnA` & `BtnB`)
 *(Onboard `BtnPWR` is reserved by the `M5PM1` PMIC for reset/power/download mode.)*
@@ -25,6 +27,13 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Watch Face (Home)** | Next Watch Face | Open Menu (`OK`) | Cycle Color Theme | Toggle Screen Dim |
 | **Menu** | Move Up | Select Item (`OK`) | Move Down | Back to Home |
+| **Dasai Mochi Pet** | Pet Mochi | Switch Helmet | Next Mood | Back to Menu |
+| **Stopwatch** | Start / Pause | Reset | Lap / Reset | Back to Menu |
+| **Countdown Timer** | Start / Pause | Reset | Next Preset | Back to Menu |
+| **Alarms** | Next Alarm | `+30m` Adjust | Toggle ON / OFF | Back to Menu |
+| **Audio Jukebox** | Play / Stop | Cycle Volume / Mute | Next Tune | Back to Menu |
+| **MEMS Mic Scope** | Toggle Mode | Back to Menu | Toggle Mode | Back to Menu |
+| **Wi-Fi Spectrum** | Rescan 2.4 GHz | Back to Menu | Spectrum / AP List | Back to Menu |
 | **Battery / PMIC** | Brightness `+` | Back to Menu | Brightness `-` | Back to Menu |
 | **IMU Telemetry** | — | Reset Steps | — | Back to Menu |
 | **Set Time & Date** | Increment Value | Next Field / Save | Decrement Value | Cancel to Menu |
@@ -68,10 +77,8 @@ All-digital layout using **9 clean, non-strapping GPIOs** across the top **Hat2-
 
 ## 🧭 Remaining Port Roadmap
 
-- Color **Dasai Mochi** Procedural Emote Pet + `BMI270` Physics
-- **I2S Polyphonic Chiptune Synth** (`ES8311` + 1W Speaker) & **MEMS Mic Spectrum Visualizer**
 - **Onboard IR Transceiver** (`.ir` Flipper/Bruce files + TV-B-Gone)
-- **Micro-ELF `.qapp` Loader**, **BLE Air Mouse**, **TinyML Gesture AI**, **Wi-Fi/BLE Recon**, and **Q-Link Android Companion**
+- **Micro-ELF `.qapp` Loader**, **BLE Air Mouse**, **TinyML Gesture AI**, and **Q-Link Android Companion**
 - **Hat Hardware Drivers:** MicroSD filesystem, BME280, QMC5883P compass, MAX30102 oximeter
 
 ---
@@ -85,19 +92,16 @@ Q-Watch-v2/
 ├── include/
 │   ├── button_manager.h      # Unified onboard BtnA/BtnB + optional Hat rocker router
 │   ├── clock_manager.h       # RX8130 hardware RTC & formatting
-│   ├── display_manager.h     # M5Canvas double-buffered UI & 4 watch faces
+│   ├── display_manager.h     # M5Canvas double-buffered UI, watch faces & apps
 │   ├── hw_config.h           # M5StickS3 & Hat2/Grove pin definitions
 │   ├── imu_manager.h         # BMI270 accel/gyro & step counter
+│   ├── mochi_manager.h       # Color Dasai Mochi pet & Gundam/Cyber/Neko helmets
 │   ├── power_manager.h       # M5PM1 battery & brightness control
-│   └── settings_manager.h    # NVS Preferences persistence
-├── src/
-│   ├── button_manager.cpp
-│   ├── clock_manager.cpp
-│   ├── display_manager.cpp
-│   ├── imu_manager.cpp
-│   ├── main.cpp
-│   ├── power_manager.cpp
-│   └── settings_manager.cpp
+│   ├── settings_manager.h    # NVS Preferences persistence
+│   ├── sound_manager.h       # ES8311 1W I2S speaker SFX, Jukebox & Mic handoff
+│   ├── timekeeping_manager.h # Stopwatch, Countdown Timer & 3 persistent Alarms
+│   └── wifi_recon.h          # 2.4 GHz Wi-Fi spectrum & AP scanner
+├── src/                      # C++ implementations matching include/
 ├── platformio.ini            # PlatformIO ESP32-S3 (8MB Flash / PSRAM) configuration
 └── .gitignore
 ```

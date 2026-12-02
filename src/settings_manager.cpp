@@ -15,6 +15,8 @@ void SettingsManager::begin() {
     data.show_date    = true;
     data.show_battery = true;
     data.show_steps   = true;
+    data.sound_enabled = true;
+    data.volume_pct   = 65;
 
     if (prefs.begin("qwatchv2", true)) {
         data.watch_face   = prefs.getUChar("face", data.watch_face);
@@ -26,6 +28,8 @@ void SettingsManager::begin() {
         data.show_date    = prefs.getBool("date", data.show_date);
         data.show_battery = prefs.getBool("batt", data.show_battery);
         data.show_steps   = prefs.getBool("steps", data.show_steps);
+        data.sound_enabled = prefs.getBool("snd_on", data.sound_enabled);
+        data.volume_pct   = prefs.getUChar("vol", data.volume_pct);
         prefs.end();
     }
 
@@ -33,6 +37,7 @@ void SettingsManager::begin() {
     if (data.theme_color >= static_cast<uint8_t>(ThemeColor::THEME_COUNT)) data.theme_color = 0;
     if (data.rotation != 1 && data.rotation != 3) data.rotation = 1;
     if (data.brightness < 30) data.brightness = 30;
+    if (data.volume_pct > 100) data.volume_pct = 100;
 }
 
 void SettingsManager::save() {
@@ -46,6 +51,8 @@ void SettingsManager::save() {
         prefs.putBool("date", data.show_date);
         prefs.putBool("batt", data.show_battery);
         prefs.putBool("steps", data.show_steps);
+        prefs.putBool("snd_on", data.sound_enabled);
+        prefs.putUChar("vol", data.volume_pct);
         prefs.end();
     }
 }
