@@ -1,10 +1,12 @@
-#pragma once
+#ifndef BUTTON_MANAGER_H
+#define BUTTON_MANAGER_H
 
-#include <stdint.h>
+#include <Arduino.h>
 
 enum ButtonID {
     BTN_ID_UP = 0,
     BTN_ID_OK = 1,
+    BTN_ID_SEL = 1, // Alias for BTN_ID_OK
     BTN_ID_DN = 2,
     BTN_ID_CANCEL = 3,
     BTN_COUNT = 4
@@ -13,54 +15,60 @@ enum ButtonID {
 enum ButtonEvent {
     BTN_EVT_NONE = 0,
     BTN_EVT_SHORT_PRESS,
-    BTN_EVT_LONG_PRESS
+    BTN_EVT_LONG_PRESS,
+    BTN_EVT_REPEAT,
+    BTN_EVT_DOUBLE_TAP
 };
 
-/**
- * Unified button router for Q-Watch v2.
- *
- * Phase 1 (zero soldering): maps M5.BtnA (front) and M5.BtnB (side) to
- * logical UP/OK/DN/CANCEL events (leaving M5PM1-managed BtnPWR untouched):
- *   - BtnA short -> BTN_ID_UP (short)
- *   - BtnA long  -> BTN_ID_OK (short)
- *   - BtnB short -> BTN_ID_DN (short)
- *   - BtnB long  -> BTN_ID_CANCEL (short)
- *
- * When QWATCH_ENABLE_HAT_ROCKER == 1, Top Hat2-Bus pins (GPIO 1/8/2)
- * feed BTN_ID_UP / BTN_ID_OK / BTN_ID_DN directly.
- */
+enum ComboEvent {
+    COMBO_EVT_NONE = 0,
+    COMBO_EVT_CANCEL_UP,
+    COMBO_EVT_CANCEL_OK,
+    COMBO_EVT_CANCEL_DN
+};
+
 class ButtonManager {
 public:
+    ButtonManager();
     void begin();
-    void update();
+    void loop();
 
     ButtonEvent getEvent(ButtonID id);
+    ButtonEvent peekEvent(ButtonID id) const;
     bool hasAnyEvent() const;
     void flushEvents();
+    ComboEvent getComboEvent();
+    void injectEvent(ButtonID id, ButtonEvent evt);
+    bool isWokenFromSleep() const { return woken_from_sleep; }
+    bool isPressed(ButtonID id) const;
 
 private:
-    ButtonEvent pending[BTN_COUNT] = {
-        BTN_EVT_NONE, BTN_EVT_NONE, BTN_EVT_NONE, BTN_EVT_NONE
+    struct ButtonState {
+        uint8_t pin;
+        bool current_state;
+        bool last_state;
+        uint32_t last_debounce_time;
+        uint32_t pressed_time;
+        bool long_press_handled;
+        uint32_t last_repeat_time;
+        ButtonEvent pending_event;
+        bool combo_handled;
     };
 
-    bool btnA_long_fired = false;
-    bool btnB_long_fired = false;
+    ButtonState buttons[BTN_COUNT];
+    ComboEvent pending_combo;
+    bool woken_from_sleep;
 
-#if QWATCH_ENABLE_HAT_ROCKER
-    struct HatPinState {
-        int pin;
-        bool last_raw;
-        bool stable_state;
-        uint32_t last_debounce_ms;
-        uint32_t pressed_ms;
-        bool long_fired;
-        ButtonID id;
-    };
-    HatPinState hat_pins[3];
-#endif
+    // Double tap detection for CANCEL
+    uint32_t cancel_first_tap_time;
+    bool cancel_waiting_for_double_tap;
 
-    static constexpr uint32_t LONG_PRESS_MS = 550;
-    static constexpr uint32_t DEBOUNCE_MS   = 35;
+    static const uint32_t DEBOUNCE_DELAY_MS = 40;
+    static const uint32_t LONG_PRESS_MS = 700;
+    static const uint32_t REPEAT_DELAY_MS = 300; // Time between repeats when holding
+    static const uint32_t DOUBLE_TAP_WINDOW_MS = 250;
 };
 
 extern ButtonManager btnManager;
+
+#endif

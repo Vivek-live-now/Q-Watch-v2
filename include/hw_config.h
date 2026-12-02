@@ -1,48 +1,70 @@
-#pragma once
+#ifndef HW_CONFIG_H
+#define HW_CONFIG_H
 
-#include <stdint.h>
+// ============================================================================
+// Q-WATCH v2 HARDWARE CONFIGURATION (M5Stack M5StickS3 / ESP32-S3-PICO-1-N8R8)
+// ============================================================================
+#ifndef QWATCH_M5STICKS3
+#define QWATCH_M5STICKS3 1
+#endif
 
-/**
- * Q-Watch v2.0 Hardware Configuration (M5StickS3 / ESP32-S3-PICO-1-N8R8)
- *
- * Onboard peripherals (ST7789P3 display, M5PM1 PMIC, BMI270 IMU, RX8130 RTC,
- * ES8311 I2S audio codec + MEMS mic + 1W speaker, IR TX/RX) are managed
- * through M5Unified.
- *
- * Phase 1 runs 100% zero-soldering using M5.BtnA, M5.BtnB, ST7789P3 IPS,
- * RX8130 RTC, M5PM1 PMIC, and BMI270 IMU.
- *
- * Set QWATCH_ENABLE_HAT_ROCKER to 1 once the Top Hat2-Bus 3-way rocker is wired.
- */
+// Flip to 1 once the Top Hat2-Bus 3-way rocker switch is wired to GPIO 1/8/2
 #ifndef QWATCH_ENABLE_HAT_ROCKER
 #define QWATCH_ENABLE_HAT_ROCKER 0
 #endif
 
-namespace QWatchV2 {
-    constexpr const char* FW_VERSION  = "2.0.0-alpha.2";
-    constexpr const char* DEVICE_NAME = "Q-Watch v2 (M5StickS3)";
+// ----------------------------------------------------------------------------
+// M5StickS3 Onboard Display (ST7789P3 1.14" 135x240 IPS managed by M5GFX)
+// Virtual 128x64 U8g2 framebuffer is blitted cleanly to M5.Display
+// ----------------------------------------------------------------------------
+#define OLED_MOSI  -1
+#define OLED_CLK   -1
+#define OLED_CS    -1
+#define OLED_DC    -1
+#define OLED_RST   -1
 
-    // Landscape display geometry (ST7789P3 1.14" Color IPS, rotation 1 or 3)
-    constexpr int DISPLAY_WIDTH  = 240;
-    constexpr int DISPLAY_HEIGHT = 135;
+// ----------------------------------------------------------------------------
+// Bottom Grove Port (HY2.0-4P 2.0mm) -> External I2C Bus
+// [BME280, QMC5883P, MAX30102] (Feed raw 3.3V sensors from Hat2 3V3_L2!)
+// ----------------------------------------------------------------------------
+#define I2C_SDA    9
+#define I2C_SCL    10
 
-    // Top Hat2-Bus: MicroSD Card (SPI)
-    constexpr int PIN_SD_SCK  = 5;  // Hat2 Pin 2 (Right)
-    constexpr int PIN_SD_CS   = 4;  // Hat2 Pin 4 (Right)
-    constexpr int PIN_SD_MISO = 6;  // Hat2 Pin 6 (Right)
-    constexpr int PIN_SD_MOSI = 7;  // Hat2 Pin 8 (Right)
+// ----------------------------------------------------------------------------
+// Top Hat2-Bus (2.54mm) -> MicroSD Card (SPI) & Optional 3-Way Rocker
+// ----------------------------------------------------------------------------
+#define SD_SCK     5
+#define SD_CS      4
+#define SD_MISO    6
+#define SD_MOSI    7
 
-    // Top Hat2-Bus: 3-Way Rocker Switch (All-Digital, INPUT_PULLUP, Active-Low to GND)
-    constexpr int PIN_BTN_UP   = 1;  // Hat2 Pin 7 (Left)
-    constexpr int PIN_BTN_OK   = 8;  // Hat2 Pin 9 (Left)
-    constexpr int PIN_BTN_DOWN = 2;  // Hat2 Pin 14 (Right)
+#define BTN_UP     1   // Hat2 Pin 7 (Left)
+#define BTN_OK     8   // Hat2 Pin 9 (Left)
+#define BTN_SEL    BTN_OK
+#define BTN_DN     2   // Hat2 Pin 14 (Right)
+#define BTN_CANCEL 12  // Onboard M5.BtnB fallback (GPIO 12)
 
-    // Bottom Grove Port (HY2.0-4P / 2.0mm): External I2C Bus
-    // NOTE: Grove Pin 2 is EXT_5V; feed raw 3.3V-only sensors from Top Hat 3V3_L2 (Pin 13 Left).
-    constexpr int PIN_EXT_SDA = 9;   // Grove Pin 3 (White)
-    constexpr int PIN_EXT_SCL = 10;  // Grove Pin 4 (Yellow)
+// Onboard M5StickS3 User Buttons (BtnA = GPIO 11, BtnB = GPIO 12)
+#define M5_BTN_A_PIN 11
+#define M5_BTN_B_PIN 12
 
-    // External I2C sensor addresses
-    constexpr uint8_t I2C_ADDR_BME280   = 0x76;
-    constexpr uint8_t I2C_ADDR_MAX30102 = 0x57;
-}
+// ----------------------------------------------------------------------------
+// Onboard BMI270 IMU (Internal via M5.Imu)
+// ----------------------------------------------------------------------------
+#define MPU_INT    -1
+
+// ----------------------------------------------------------------------------
+// M5StickS3 Onboard Infrared Transceiver (IR TX + IR RX)
+// ----------------------------------------------------------------------------
+#define IR_RX      42
+#define IR_TX      46
+
+// ----------------------------------------------------------------------------
+// Audio (ES8311 I2S + 1W Speaker via M5.Speaker), PMIC Battery, Virtual RGB LED
+// ----------------------------------------------------------------------------
+#define BUZZER_PIN   -1
+#define BATTERY_ADC  -1
+#define RGB_LED      -1
+#define VIBRATOR_PIN -1
+
+#endif // HW_CONFIG_H
