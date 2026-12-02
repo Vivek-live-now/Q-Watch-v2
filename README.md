@@ -1,11 +1,33 @@
 # 007 Q-Watch v2.0 ⌚🕶️
 
 > **Next-Generation Modular Tactical Smartwatch & Cyber-Deck**  
-> Successor to [**Q-Watch v1**](https://github.com/Vivek-live-now/Q-Watch) — engineered for the **M5Stack M5StickS3** (**ESP32-S3-PICO-1-N8R8**, 8MB Flash, 8MB PSRAM, 1.14" 135×240 Color IPS, ES8311 I2S Audio + 1W Speaker, MEMS Mic, BMI270 IMU, RX8130 RTC, and IR Transceiver) with modular Grove / Hat2-Bus expansion.
+> Successor to [**Q-Watch v1**](https://github.com/Vivek-live-now/Q-Watch) — engineered for the **M5Stack M5StickS3** (**ESP32-S3-PICO-1-N8R8**, 8MB Flash, 8MB PSRAM, 1.14" 135×240 Color IPS, ES8311 I2S Audio + 1W Speaker, MEMS Mic, BMI270 IMU, RX8130 RTC, and IR Transceiver) with modular Top Hat2-Bus + Grove expansion.
 
 > [!NOTE]
-> **Status: Initial v2.0 Repository Scaffold**  
-> This repository is currently initialized with the baseline PlatformIO + `M5Unified` bring-up scaffold. Porting the full Q-Watch v1 subsystem suite and building the modular expansion hat is planned next.
+> **Phase 1 Active (Zero-Soldering Core Bring-Up):**  
+> Runs directly on a stock **M5StickS3** over USB-C using onboard buttons (`BtnA` / `BtnB`), `ST7789P3` color IPS (`M5Canvas` double-buffered), `RX8130` hardware RTC, `M5PM1` battery telemetry, and `BMI270` IMU/pedometer.
+
+---
+
+## ✨ Implemented in Phase 1 (Zero Soldering)
+
+- **4 Color Watch Faces:** Digital Tactical, Analog Dial, Retro Casio LCD, and Tactical 007 HUD (`OP: MISSION READY`)
+- **4 Selectable Color Themes:** Cyan, Matrix Green, Tactical Amber, Stealth White (persisted in NVS `Preferences`)
+- **Hardware RTC (`RX8130`):** Persistent clock & date with an on-watch `Set Time & Date` editor and `24h / 12h` toggle
+- **PMIC Power & Brightness (`M5PM1`):** Live battery percentage, voltage (`V`), charging status, and adjustable IPS brightness
+- **Onboard IMU & Pedometer (`BMI270`):** Live Pitch/Roll/Accel/Gyro telemetry screen + background step counter
+- **Screen Orientation Flip:** Toggle landscape rotation (`R1` ↔ `R3`) for left/right wrist wear
+
+### Zero-Solder Onboard Controls (`BtnA` & `BtnB`)
+*(Onboard `BtnPWR` is reserved by the `M5PM1` PMIC for reset/power/download mode.)*
+
+| Screen | `BtnA` Short | `BtnA` Long | `BtnB` Short | `BtnB` Long |
+| :--- | :--- | :--- | :--- | :--- |
+| **Watch Face (Home)** | Next Watch Face | Open Menu (`OK`) | Cycle Color Theme | Toggle Screen Dim |
+| **Menu** | Move Up | Select Item (`OK`) | Move Down | Back to Home |
+| **Battery / PMIC** | Brightness `+` | Back to Menu | Brightness `-` | Back to Menu |
+| **IMU Telemetry** | — | Reset Steps | — | Back to Menu |
+| **Set Time & Date** | Increment Value | Next Field / Save | Decrement Value | Cancel to Menu |
 
 ---
 
@@ -18,29 +40,13 @@
 | **Audio** | Piezo Buzzer (PWM) | **ES8311 24-bit I2S Codec + AW8737 1W Cavity Speaker + MEMS Mic** |
 | **IMU & RTC** | MPU-6500 (external) + Software/NTP RTC | **Onboard BMI270 6-Axis IMU + Hardware RX8130 RTC** |
 | **Infrared** | External 38kHz IR LED + Receiver | **Onboard IR Transmitter & Receiver** |
-| **Expansion** | Point-to-point magnet wire perfboard | **Plug-in Grove (HY2.0-4P) + Top Hat2-Bus (16P) Tactical Hat** |
+| **Expansion** | Point-to-point magnet wire perfboard | **Plug-in Top Hat2-Bus (2.54mm) + Bottom Grove (2.0mm)** |
 
 ---
 
-## 🧭 v2.0 Roadmap & Planned Architecture
+## 📌 Expansion Pin Allocation (`hw_config.h`)
 
-- **Core Ports from [Q-Watch v1](https://github.com/Vivek-live-now/Q-Watch):**
-  - Color-upgraded Watch Faces (Digital, Analog, Retro Casio, Tactical 007 HUD)
-  - Color **Dasai Mochi** Procedural Emote Pet + 6-Axis IMU Physics
-  - **Micro-ELF `.qapp` Dynamic App Loader** (with 8MB PSRAM headroom)
-  - **Flipper Zero / Bruce `.ir` Transceiver** (noting speaker amp mute during active IR RX)
-  - **TinyML Gesture AI**, **Wi-Fi/BLE Recon Suite**, and **Q-Link Android Companion** compatibility
-- **New v2.0 Capabilities:**
-  - **I2S Polyphonic Synth & Voice Lab:** True 1W speaker output + MEMS microphone audio visualizer / voice notes
-  - **Modular Top Hat2-Bus + Bottom Grove Expansion:**
-    - **Top Hat2-Bus (2.54mm):** **MicroSD Card Storage** + all-digital **3-Way Rocker Switch** (`UP` / `OK` / `DOWN`)
-    - **Bottom Grove (2.0mm):** **External I2C Bus** for **BME280**, **QMC5883P Magnetometer**, and **MAX30102 Pulse Oximeter**
-
----
-
-## 📌 Pin Allocation (`hw_config.h`)
-
-All-digital layout using **9 clean, non-strapping GPIOs** across the top **Hat2-Bus** (`2.54mm`) and bottom **Grove** (`2.0mm`)—avoiding ESP32-S3 strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GPIO 43/44`), with no resistor ladder required.
+All-digital layout using **9 clean, non-strapping GPIOs** across the top **Hat2-Bus** (`2.54mm`) and bottom **Grove** (`2.0mm`)—avoiding ESP32-S3 strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GPIO 43/44`). Set `-DQWATCH_ENABLE_HAT_ROCKER=1` once the external 3-way rocker is wired.
 
 | Subsystem | Signal | ESP32-S3 GPIO | Connector / Pin | Notes |
 | :--- | :--- | :---: | :--- | :--- |
@@ -60,15 +66,39 @@ All-digital layout using **9 clean, non-strapping GPIOs** across the top **Hat2-
 
 ---
 
+## 🧭 Remaining Port Roadmap
+
+- Color **Dasai Mochi** Procedural Emote Pet + `BMI270` Physics
+- **I2S Polyphonic Chiptune Synth** (`ES8311` + 1W Speaker) & **MEMS Mic Spectrum Visualizer**
+- **Onboard IR Transceiver** (`.ir` Flipper/Bruce files + TV-B-Gone)
+- **Micro-ELF `.qapp` Loader**, **BLE Air Mouse**, **TinyML Gesture AI**, **Wi-Fi/BLE Recon**, and **Q-Link Android Companion**
+- **Hat Hardware Drivers:** MicroSD filesystem, BME280, QMC5883P compass, MAX30102 oximeter
+
+---
+
 ## 📂 Current Repository Structure
 
 ```text
 Q-Watch-v2/
+├── .github/workflows/
+│   └── platformio.yml        # Automated CI build & firmware binary artifacts
 ├── include/
-│   └── hw_config.h       # M5StickS3 hardware constants & planned expansion addresses
+│   ├── button_manager.h      # Unified onboard BtnA/BtnB + optional Hat rocker router
+│   ├── clock_manager.h       # RX8130 hardware RTC & formatting
+│   ├── display_manager.h     # M5Canvas double-buffered UI & 4 watch faces
+│   ├── hw_config.h           # M5StickS3 & Hat2/Grove pin definitions
+│   ├── imu_manager.h         # BMI270 accel/gyro & step counter
+│   ├── power_manager.h       # M5PM1 battery & brightness control
+│   └── settings_manager.h    # NVS Preferences persistence
 ├── src/
-│   └── main.cpp          # Minimal M5Unified bring-up display entrypoint
-├── platformio.ini        # PlatformIO ESP32-S3 (8MB Flash / PSRAM) configuration
+│   ├── button_manager.cpp
+│   ├── clock_manager.cpp
+│   ├── display_manager.cpp
+│   ├── imu_manager.cpp
+│   ├── main.cpp
+│   ├── power_manager.cpp
+│   └── settings_manager.cpp
+├── platformio.ini            # PlatformIO ESP32-S3 (8MB Flash / PSRAM) configuration
 └── .gitignore
 ```
 

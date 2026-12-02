@@ -9,18 +9,22 @@
  * ES8311 I2S audio codec + MEMS mic + 1W speaker, IR TX/RX) are managed
  * through M5Unified.
  *
- * All-Digital Expansion Layout (Zero Strapping Pins, Zero Resistors):
- *   - Top Hat2-Bus (2.54mm): MicroSD (SPI) + 3-Way Rocker (UP / OK / DOWN)
- *   - Bottom Grove (2.0mm):  External I2C (BME280, QMC5883P, MAX30102)
+ * Phase 1 runs 100% zero-soldering using M5.BtnA, M5.BtnB, ST7789P3 IPS,
+ * RX8130 RTC, M5PM1 PMIC, and BMI270 IMU.
+ *
+ * Set QWATCH_ENABLE_HAT_ROCKER to 1 once the Top Hat2-Bus 3-way rocker is wired.
  */
+#ifndef QWATCH_ENABLE_HAT_ROCKER
+#define QWATCH_ENABLE_HAT_ROCKER 0
+#endif
 
 namespace QWatchV2 {
-    constexpr const char* FW_VERSION  = "2.0.0-alpha";
+    constexpr const char* FW_VERSION  = "2.0.0-alpha.1";
     constexpr const char* DEVICE_NAME = "Q-Watch v2 (M5StickS3)";
 
-    // Display geometry (ST7789P3 1.14" Color IPS)
-    constexpr int DISPLAY_WIDTH  = 135;
-    constexpr int DISPLAY_HEIGHT = 240;
+    // Landscape display geometry (ST7789P3 1.14" Color IPS, rotation 1 or 3)
+    constexpr int DISPLAY_WIDTH  = 240;
+    constexpr int DISPLAY_HEIGHT = 135;
 
     // Top Hat2-Bus: MicroSD Card (SPI)
     constexpr int PIN_SD_SCK  = 5;  // Hat2 Pin 2 (Right)
@@ -34,8 +38,7 @@ namespace QWatchV2 {
     constexpr int PIN_BTN_DOWN = 2;  // Hat2 Pin 14 (Right)
 
     // Bottom Grove Port (HY2.0-4P / 2.0mm): External I2C Bus
-    // NOTE: Grove Pin 2 is EXT_5V (enable via M5.Power.setExtOutput(true));
-    //       power raw 3.3V-only sensors from Top Hat 3V3_L2 (Pin 13 Left).
+    // NOTE: Grove Pin 2 is EXT_5V; feed raw 3.3V-only sensors from Top Hat 3V3_L2 (Pin 13 Left).
     constexpr int PIN_EXT_SDA = 9;   // Grove Pin 3 (White)
     constexpr int PIN_EXT_SCL = 10;  // Grove Pin 4 (Yellow)
 
