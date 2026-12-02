@@ -216,6 +216,7 @@ void AlarmManager::dismiss(int idx) {
 }
 
 void AlarmManager::loop() {
+    if (!qclock.isTimeSet()) return;
     int cur_hour = qclock.getHour();
     int cur_min = qclock.getMinute();
 

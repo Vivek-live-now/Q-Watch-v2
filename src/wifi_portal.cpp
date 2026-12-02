@@ -398,7 +398,14 @@ void WifiPortal::handleSave() {
     if (server.hasArg("pass") && server.arg("pass").length() > 0) {
         cfg.wifi_password = server.arg("pass");
     }
-    if (server.hasArg("tz")) cfg.timezone = server.arg("tz");
+    if (server.hasArg("tz")) {
+        cfg.timezone = server.arg("tz");
+        int matched_tz = Clock::findTimezoneIdxForPosix(cfg.timezone);
+        if (matched_tz >= 0) {
+            settingsManager.get().timezone_idx = matched_tz;
+            settingsManager.save();
+        }
+    }
     if (server.hasArg("lat")) cfg.latitude = server.arg("lat").toFloat();
     if (server.hasArg("lon")) cfg.longitude = server.arg("lon").toFloat();
 

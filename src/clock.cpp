@@ -54,7 +54,12 @@ void Clock::begin(const String& timezone) {
     sync_start_time = 0;
     last_sync_time = 0;
     last_time_poll = 0;
-    current_tz = timezone;
+    int s_tz = settingsManager.get().timezone_idx;
+    if (s_tz >= 0 && s_tz < TIMEZONE_OPTION_COUNT && (timezone.length() == 0 || (timezone == "IST-5:30" && s_tz != 0))) {
+        current_tz = POSIX_TZ_MAP[s_tz];
+    } else {
+        current_tz = timezone.length() > 0 ? timezone : String(getPosixTzForIdx(s_tz));
+    }
 
     sntp_set_time_sync_notification_cb(Clock::onSntpSync);
     configTzTime(current_tz.c_str(), "pool.ntp.org", "time.nist.gov", "time.google.com");
@@ -63,7 +68,10 @@ void Clock::begin(const String& timezone) {
     // Seed system POSIX clock immediately from hardware RX8130 RTC (UTC)
     if (M5.Rtc.isEnabled()) {
         auto dt = M5.Rtc.getDateTime();
-        if (dt.date.year >= 2024 && dt.date.year <= 2099 && dt.date.month >= 1 && dt.date.month <= 12) {
+        if (dt.date.year >= 2024 && dt.date.year <= 2099 &&
+            dt.date.month >= 1 && dt.date.month <= 12 &&
+            dt.date.date >= 1 && dt.date.date <= 31 &&
+            dt.time.hours <= 23 && dt.time.minutes <= 59 && dt.time.seconds <= 59) {
             struct tm t;
             memset(&t, 0, sizeof(t));
             t.tm_year = dt.date.year - 1900;
@@ -72,6 +80,7 @@ void Clock::begin(const String& timezone) {
             t.tm_hour = dt.time.hours;
             t.tm_min  = dt.time.minutes;
             t.tm_sec  = dt.time.seconds;
+            t.tm_isdst = 0;
             setenv("TZ", "UTC0", 1);
             tzset();
             time_t utc_epoch = mktime(&t);
@@ -88,15 +97,41 @@ void Clock::begin(const String& timezone) {
 #endif
 }
 
+const char* Clock::getPosixTzForIdx(int idx) {
+    if (idx >= 0 && idx < TIMEZONE_OPTION_COUNT) {
+        return POSIX_TZ_MAP[idx];
+    }
+    return "UTC0";
+}
+
+int Clock::findTimezoneIdxForPosix(const String& posix_tz) {
+    for (int i = 0; i < TIMEZONE_OPTION_COUNT; i++) {
+        if (posix_tz == POSIX_TZ_MAP[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 void Clock::setTimezone(const String& posix_tz) {
     current_tz = posix_tz;
-    configTzTime(current_tz.c_str(), "pool.ntp.org", "time.nist.gov", "time.google.com");
+    setenv("TZ", current_tz.c_str(), 1);
+    tzset();
+    if (time_set) {
+        getLocalTime(&timeinfo, 0);
+    }
 }
 
 void Clock::setTimezoneIdx(int idx) {
     if (idx >= 0 && idx < TIMEZONE_OPTION_COUNT) {
         current_tz = POSIX_TZ_MAP[idx];
-        configTzTime(current_tz.c_str(), "pool.ntp.org", "time.nist.gov", "time.google.com");
+        configManager.get().timezone = current_tz;
+        configManager.save();
+        setenv("TZ", current_tz.c_str(), 1);
+        tzset();
+        if (time_set) {
+            getLocalTime(&timeinfo, 0);
+        }
     }
 }
 

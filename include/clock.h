@@ -19,6 +19,8 @@ public:
     void syncNtp();
     void setTimezone(const String& posix_tz);
     void setTimezoneIdx(int idx);
+    static const char* getPosixTzForIdx(int idx);
+    static int findTimezoneIdxForPosix(const String& posix_tz);
 
     bool isTimeSet();
     NtpSyncStatus getSyncStatus() const { return sync_status; }

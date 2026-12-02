@@ -2699,9 +2699,25 @@ void DisplayManager::drawBatteryPageProfiles() {
     };
 
     String vals[4];
-    vals[0] = (active_p == PowerProfile::PERFORMANCE) ? "[ACTIVE]" : "14h";
-    vals[1] = (active_p == PowerProfile::BALANCED) ? "[ACTIVE]" : "4d";
-    vals[2] = (active_p == PowerProfile::ENDURANCE) ? "[ACTIVE]" : "18d";
+    char est_buf[16];
+    if (active_p == PowerProfile::PERFORMANCE) {
+        vals[0] = "[ACTIVE]";
+    } else {
+        powerManager.formatProfileRuntimeEstimate(PowerProfile::PERFORMANCE, est_buf, sizeof(est_buf));
+        vals[0] = est_buf;
+    }
+    if (active_p == PowerProfile::BALANCED) {
+        vals[1] = "[ACTIVE]";
+    } else {
+        powerManager.formatProfileRuntimeEstimate(PowerProfile::BALANCED, est_buf, sizeof(est_buf));
+        vals[1] = est_buf;
+    }
+    if (active_p == PowerProfile::ENDURANCE) {
+        vals[2] = "[ACTIVE]";
+    } else {
+        powerManager.formatProfileRuntimeEstimate(PowerProfile::ENDURANCE, est_buf, sizeof(est_buf));
+        vals[2] = est_buf;
+    }
     vals[3] = (active_p == PowerProfile::CUSTOM) ? "[ACTIVE]" : "--";
 
     drawStandardMenu("POWER PROFILES [2/5]", items, 4, sel, off, vals);
@@ -3523,10 +3539,19 @@ void DisplayManager::setPowerSave(bool enable) {
     if (gdma_enabled) {
         gdmaManager.waitIdle();
     }
+#if QWATCH_M5STICKS3
+    if (enable) {
+        oled.setPowerSave(1);
+        oled.clearBuffer();
+    } else {
+        oled.setPowerSave(0);
+    }
+#else
     if (enable) {
         oled.clearDisplay();
     }
     oled.setPowerSave(enable ? 1 : 0);
+#endif
 }
 
 void DisplayManager::setDim(bool dim) {

@@ -1,7 +1,12 @@
 #ifndef POWER_MANAGER_H
 #define POWER_MANAGER_H
 
+#ifdef ARDUINO
 #include <Arduino.h>
+#else
+#include <stdint.h>
+#include <stddef.h>
+#endif
 
 // ============================================================================
 // Q-WATCH POWER MANAGEMENT SUITE & POWER PROFILES
@@ -54,10 +59,12 @@ public:
     void releaseCpuBoost();
     uint32_t getBoostCpuFreqMhz() const { return boost_mhz; }
 
-    // Runtime Estimation & Consumption Model (Nominal 300mAh LiPo)
+    // Runtime Estimation & Consumption Model (Nominal 250mAh LiPo on M5StickS3)
     float calculateEstimatedRuntimeHours(float voltage, int percentage) const;
     void formatRuntimeEstimate(char* buf, size_t max_len, float voltage, int percentage) const;
+    void formatProfileRuntimeEstimate(PowerProfile p, char* buf, size_t max_len) const;
     float getEstimatedCurrentMa() const;
+    float getEstimatedCurrentMa(PowerProfile p) const;
 
     // Peripheral Eco Controls
     bool isPedometer247Enabled() const { return pedometer_247_enabled; }

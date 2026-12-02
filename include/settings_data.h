@@ -1,7 +1,12 @@
 #ifndef SETTINGS_DATA_H
 #define SETTINGS_DATA_H
 
+#ifdef ARDUINO
 #include <Arduino.h>
+#else
+#include <stdint.h>
+#include <stddef.h>
+#endif
 
 struct SettingsData {
     // CONNECTIVITY

@@ -200,9 +200,14 @@ void UICore::performSilentDeepSleepWake() {
     }
 
 #if QWATCH_M5STICKS3
-    uint64_t wake_mask = (1ULL << M5_BTN_A_PIN);
+    uint64_t wake_mask = (1ULL << M5_BTN_A_PIN) | (1ULL << M5_BTN_B_PIN);
     sensors.enterSleep(false);
     max30102Manager.disableSensor();
+    rtc_gpio_pullup_en((gpio_num_t)M5_BTN_A_PIN);
+    rtc_gpio_pulldown_dis((gpio_num_t)M5_BTN_A_PIN);
+    rtc_gpio_pullup_en((gpio_num_t)M5_BTN_B_PIN);
+    rtc_gpio_pulldown_dis((gpio_num_t)M5_BTN_B_PIN);
+    M5.Power.setExtOutput(false);
     esp_sleep_enable_ext1_wakeup(wake_mask, ESP_EXT1_WAKEUP_ANY_LOW);
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
@@ -412,6 +417,24 @@ void UICore::loop() {
         last_activity_time = millis();
     }
 
+    ComboEvent combo_evt = btnManager.getComboEvent();
+    if (combo_evt == COMBO_EVT_CANCEL_OK) {
+        if (current_state == UIState::APP_RUNNING) {
+            qappLoader.unloadApp();
+            current_state = UIState::APP_APPS;
+            soundManager.playNavBack();
+            needs_redraw = true;
+            return;
+        } else if (current_state == UIState::APP_MOTION && imu_subapp == Imu6500SubApp::SUBAPP_AIRMOUSE) {
+            soundManager.playNavBack();
+            airMouse.stop();
+            imu_subapp = Imu6500SubApp::SUBAPP_MENU;
+            showToast("[AIR MOUSE EXIT]", 1000);
+            needs_redraw = true;
+            return;
+        }
+    }
+
     SettingsData& s = settingsManager.get();
 
     if (!display_off && s.display_timeout_idx < 4) {
@@ -458,17 +481,33 @@ void UICore::loop() {
             }
         }
 
-        // 10 seconds after display is turned off, enter deep sleep
+        // 10 seconds after display is turned off, enter deep/light sleep (unless DISPLAY_OFF engine is active)
         if (display_off && display_off_time > 0 && millis() - display_off_time >= 10000) {
-            enterDeepSleep();
-            return;
+            if (powerManager.getSleepEngine() == SleepEngine::DISPLAY_OFF) {
+                display_off_time = 0;
+            } else {
+                enterDeepSleep();
+                return;
+            }
         }
     }
 
     if (s.sleep_time_idx > 0 && s.sleep_time_idx < 5) {
         uint32_t sleep_timeouts_ms[] = {0, 60000, 300000, 900000, 1800000};
         if (millis() - last_activity_time >= sleep_timeouts_ms[s.sleep_time_idx]) {
-            enterDeepSleep();
+            if (powerManager.getSleepEngine() == SleepEngine::DISPLAY_OFF) {
+                if (!display_off) {
+                    display_off = true;
+                    displayManager.setDim(false);
+                    displayManager.setPowerSave(true);
+                    display_off_time = 0;
+                    if (s.eco_radio_cut) {
+                        qlink.pauseBleAdvertising();
+                    }
+                }
+            } else {
+                enterDeepSleep();
+            }
         }
     }
 
@@ -3547,6 +3586,15 @@ void UICore::handleValueEditInput() {
 }
 
 void UICore::enterDeepSleep() {
+    if (powerManager.getSleepEngine() == SleepEngine::DISPLAY_OFF) {
+        if (!display_off) {
+            display_off = true;
+            displayManager.setDim(false);
+            displayManager.setPowerSave(true);
+        }
+        display_off_time = 0;
+        return;
+    }
     UIState prev_state = (current_state != UIState::SLEEPING) ? current_state : UIState::APP_HOME;
     current_state = UIState::SLEEPING;
     display_off = true;
@@ -3557,13 +3605,18 @@ void UICore::enterDeepSleep() {
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #if QWATCH_M5STICKS3
     while (digitalRead(M5_BTN_A_PIN) == LOW || digitalRead(M5_BTN_B_PIN) == LOW) delay(10);
-    uint64_t wake_mask = (1ULL << M5_BTN_A_PIN);
+    uint64_t wake_mask = (1ULL << M5_BTN_A_PIN) | (1ULL << M5_BTN_B_PIN);
     sensors.enterSleep(false);
     max30102Manager.disableSensor();
     esp_sleep_enable_ext1_wakeup(wake_mask, ESP_EXT1_WAKEUP_ANY_LOW);
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
     gpio_wakeup_enable((gpio_num_t)M5_BTN_A_PIN, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable((gpio_num_t)M5_BTN_B_PIN, GPIO_INTR_LOW_LEVEL);
+#if QWATCH_ENABLE_HAT_ROCKER
+    gpio_wakeup_enable((gpio_num_t)BTN_UP, GPIO_INTR_LOW_LEVEL);
+    gpio_wakeup_enable((gpio_num_t)BTN_OK, GPIO_INTR_LOW_LEVEL);
+    gpio_wakeup_enable((gpio_num_t)BTN_DN, GPIO_INTR_LOW_LEVEL);
+#endif
     esp_sleep_enable_gpio_wakeup();
 #else
     while (digitalRead(BTN_CANCEL) == LOW) delay(10);
@@ -3635,6 +3688,7 @@ void UICore::enterDeepSleep() {
     current_state = (prev_state != UIState::SLEEPING) ? prev_state : UIState::APP_HOME;
     last_activity_time = millis();
     display_off_time = 0;
+    btnManager.absorbHeldButtons();
     btnManager.flushEvents();
     soundManager.reinitHardware();
     vibrationManager.reinitHardware();

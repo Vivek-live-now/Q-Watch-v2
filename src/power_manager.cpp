@@ -1,15 +1,20 @@
 #include "power_manager.h"
 #include "settings_data.h"
 #include "hw_config.h"
+#ifndef HOST_TEST
 #include "sound_manager.h"
 #include "vibration_manager.h"
+#endif
 #include <stdio.h>
 #include <math.h>
 
-#if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
+#if (defined(ESP32) || defined(ARDUINO_ARCH_ESP32)) && !defined(HOST_TEST)
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
 #include <driver/gpio.h>
+#if QWATCH_M5STICKS3
+#include <M5Unified.h>
+#endif
 #endif
 
 static const char* const PROFILE_NAMES[] = {
@@ -155,7 +160,7 @@ uint32_t PowerManager::getTargetCpuFreqMhz() const {
 }
 
 void PowerManager::applyCpuFrequency() {
-#if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
+#if (defined(ESP32) || defined(ARDUINO_ARCH_ESP32)) && !defined(HOST_TEST)
     uint32_t target_mhz = (boost_mhz > 0) ? boost_mhz : getTargetCpuFreqMhz();
     if (getCpuFrequencyMhz() != target_mhz) {
         setCpuFrequencyMhz(target_mhz);
@@ -173,35 +178,39 @@ void PowerManager::releaseCpuBoost() {
     applyCpuFrequency();
 }
 
-float PowerManager::getEstimatedCurrentMa() const {
-    // Current consumption model for ESP32-S3 + OLED + Sensors:
-    // Nominal battery capacity: 300 mAh
-    switch (current_profile) {
+float PowerManager::getEstimatedCurrentMa(PowerProfile p) const {
+    // Current consumption model for M5StickS3 (ESP32-S3 + ST7789P3 IPS + M5PM1/BMI270/RX8130):
+    // Nominal battery capacity: 250 mAh
+    switch (p) {
         case PowerProfile::PERFORMANCE:
-            // 240 MHz active, display sleep only, radios ready: ~25.0 mA blended avg
-            return 25.0f;
+            // 240 MHz active, IPS display sleep only, radios ready: ~32.0 mA blended avg
+            return 32.0f;
 
         case PowerProfile::BALANCED:
-            // 160 MHz active (45mA) on glance, Light Sleep (~1.2mA) during screen off: ~3.0 mA blended avg
-            return 3.0f;
+            // 160 MHz active on glance, Light Sleep during screen off: ~4.2 mA blended avg
+            return 4.2f;
 
         case PowerProfile::ENDURANCE:
-            // 80 MHz eco, Deep Sleep (15µA) during screen off, muted: ~0.65 mA blended avg
-            return 0.65f;
+            // 80 MHz eco, Deep Sleep during screen off, muted: ~0.85 mA blended avg
+            return 0.85f;
 
         case PowerProfile::CUSTOM:
-            if (current_sleep_engine == SleepEngine::DEEP_SLEEP) return 0.70f;
-            if (current_sleep_engine == SleepEngine::DISPLAY_OFF) return 22.0f;
-            return 3.5f;
+            if (current_sleep_engine == SleepEngine::DEEP_SLEEP) return 0.90f;
+            if (current_sleep_engine == SleepEngine::DISPLAY_OFF) return 28.0f;
+            return 4.5f;
     }
-    return 3.0f;
+    return 4.2f;
+}
+
+float PowerManager::getEstimatedCurrentMa() const {
+    return getEstimatedCurrentMa(current_profile);
 }
 
 float PowerManager::calculateEstimatedRuntimeHours(float voltage, int percentage) const {
     if (percentage <= 0 || voltage < 3.20f) return 0.0f;
     if (percentage > 100) percentage = 100;
 
-    const float NOMINAL_BATTERY_MAH = 300.0f;
+    const float NOMINAL_BATTERY_MAH = 250.0f;
     float remaining_mah = (percentage / 100.0f) * NOMINAL_BATTERY_MAH;
     float current_ma = getEstimatedCurrentMa();
 
@@ -222,6 +231,23 @@ void PowerManager::formatRuntimeEstimate(char* buf, size_t max_len, float voltag
     if (hours >= 48.0f) {
         float days = hours / 24.0f;
         snprintf(buf, max_len, "%.1fd", days);
+    } else {
+        snprintf(buf, max_len, "%.1fh", hours);
+    }
+}
+
+void PowerManager::formatProfileRuntimeEstimate(PowerProfile p, char* buf, size_t max_len) const {
+    if (!buf || max_len == 0) return;
+    if (p == PowerProfile::CUSTOM) {
+        snprintf(buf, max_len, "--");
+        return;
+    }
+    const float NOMINAL_BATTERY_MAH = 250.0f;
+    float current_ma = getEstimatedCurrentMa(p);
+    if (current_ma <= 0.01f) current_ma = 0.01f;
+    float hours = NOMINAL_BATTERY_MAH / current_ma;
+    if (hours >= 48.0f) {
+        snprintf(buf, max_len, "%.1fd", hours / 24.0f);
     } else {
         snprintf(buf, max_len, "%.1fh", hours);
     }
@@ -251,7 +277,7 @@ void PowerManager::triggerUlpSentryTest() {
 }
 
 void PowerManager::executeSleep(uint32_t sleep_sec, bool raise_to_wake, uint64_t wake_mask) {
-#if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
+#if (defined(ESP32) || defined(ARDUINO_ARCH_ESP32)) && !defined(HOST_TEST)
 #if !QWATCH_M5STICKS3
     // Hardware Pin Isolation: Drive buzzer and haptic motor MOSFET gates strictly LOW
     gpio_set_direction((gpio_num_t)BUZZER_PIN, GPIO_MODE_OUTPUT);
@@ -283,7 +309,7 @@ void PowerManager::executeSleep(uint32_t sleep_sec, bool raise_to_wake, uint64_t
     gpio_deep_sleep_hold_en();
 #else
     if (wake_mask == 0) {
-        wake_mask = (1ULL << M5_BTN_A_PIN);
+        wake_mask = (1ULL << M5_BTN_A_PIN) | (1ULL << M5_BTN_B_PIN);
     }
 #endif
 
@@ -295,6 +321,13 @@ void PowerManager::executeSleep(uint32_t sleep_sec, bool raise_to_wake, uint64_t
             } else {
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
             }
+#if QWATCH_M5STICKS3
+            rtc_gpio_pullup_en((gpio_num_t)M5_BTN_A_PIN);
+            rtc_gpio_pulldown_dis((gpio_num_t)M5_BTN_A_PIN);
+            rtc_gpio_pullup_en((gpio_num_t)M5_BTN_B_PIN);
+            rtc_gpio_pulldown_dis((gpio_num_t)M5_BTN_B_PIN);
+            M5.Power.setExtOutput(false);
+#endif
             esp_sleep_enable_ext1_wakeup(wake_mask, ESP_EXT1_WAKEUP_ANY_LOW);
             esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
             esp_deep_sleep_start();
@@ -308,7 +341,25 @@ void PowerManager::executeSleep(uint32_t sleep_sec, bool raise_to_wake, uint64_t
             } else {
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
             }
+#if QWATCH_M5STICKS3
+            // Use digital GPIO wakeup for light sleep so M5.BtnA/BtnB remain in normal digital input mode
+            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
+            pinMode(M5_BTN_A_PIN, INPUT_PULLUP);
+            pinMode(M5_BTN_B_PIN, INPUT_PULLUP);
+            gpio_wakeup_enable((gpio_num_t)M5_BTN_A_PIN, GPIO_INTR_LOW_LEVEL);
+            gpio_wakeup_enable((gpio_num_t)M5_BTN_B_PIN, GPIO_INTR_LOW_LEVEL);
+#if QWATCH_ENABLE_HAT_ROCKER
+            pinMode(BTN_UP, INPUT_PULLUP);
+            pinMode(BTN_OK, INPUT_PULLUP);
+            pinMode(BTN_DN, INPUT_PULLUP);
+            gpio_wakeup_enable((gpio_num_t)BTN_UP, GPIO_INTR_LOW_LEVEL);
+            gpio_wakeup_enable((gpio_num_t)BTN_OK, GPIO_INTR_LOW_LEVEL);
+            gpio_wakeup_enable((gpio_num_t)BTN_DN, GPIO_INTR_LOW_LEVEL);
+#endif
+            esp_sleep_enable_gpio_wakeup();
+#else
             esp_sleep_enable_ext1_wakeup(wake_mask, ESP_EXT1_WAKEUP_ANY_LOW);
+#endif
             esp_light_sleep_start();
 #if !QWATCH_M5STICKS3
             // On wake, release pin holds
@@ -322,6 +373,9 @@ void PowerManager::executeSleep(uint32_t sleep_sec, bool raise_to_wake, uint64_t
             gpio_hold_dis((gpio_num_t)IR_TX);
             rtc_gpio_hold_dis((gpio_num_t)BTN_CANCEL);
             rtc_gpio_hold_dis((gpio_num_t)MPU_INT);
+#else
+            pinMode(M5_BTN_A_PIN, INPUT_PULLUP);
+            pinMode(M5_BTN_B_PIN, INPUT_PULLUP);
 #endif
             soundManager.reinitHardware();
             vibrationManager.reinitHardware();
@@ -356,6 +410,13 @@ void PowerManager::executeSleep(uint32_t sleep_sec, bool raise_to_wake, uint64_t
             } else {
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
             }
+#if QWATCH_M5STICKS3
+            rtc_gpio_pullup_en((gpio_num_t)M5_BTN_A_PIN);
+            rtc_gpio_pulldown_dis((gpio_num_t)M5_BTN_A_PIN);
+            rtc_gpio_pullup_en((gpio_num_t)M5_BTN_B_PIN);
+            rtc_gpio_pulldown_dis((gpio_num_t)M5_BTN_B_PIN);
+            M5.Power.setExtOutput(false);
+#endif
             esp_sleep_enable_ext1_wakeup(wake_mask, ESP_EXT1_WAKEUP_ANY_LOW);
             esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
             esp_deep_sleep_start();

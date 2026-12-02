@@ -2112,7 +2112,8 @@ def test_unified_auto_record_and_silent_sleep():
     # 4. Silent Light Sleep Loop Without Exiting to Active UI
     enter_sleep_idx = uc.find("void UICore::enterDeepSleep()")
     assert enter_sleep_idx != -1
-    enter_sleep_body = uc[enter_sleep_idx:enter_sleep_idx + 2200]
+    enter_sleep_end = uc.find("void UICore::handleBatteryInput()", enter_sleep_idx)
+    enter_sleep_body = uc[enter_sleep_idx:enter_sleep_end if enter_sleep_end != -1 else enter_sleep_idx + 4500]
     assert "while (current_state == UIState::SLEEPING)" in enter_sleep_body
     assert "performSilentBackgroundRecording();" in enter_sleep_body
     assert "calculateNextRecordIntervalSec();" in enter_sleep_body

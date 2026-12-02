@@ -149,6 +149,8 @@ void setup() {
   delay(50);
   if (!s_safe_mode_active) {
     wifiPortal.begin();
+  } else {
+    configManager.load();
   }
 #else
   wifiPortal.begin();
