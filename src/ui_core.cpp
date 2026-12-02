@@ -2378,6 +2378,11 @@ void UICore::handleDisplayInput() {
             char fs_msg[32];
             snprintf(fs_msg, sizeof(fs_msg), "FULLSCREEN: %s", FULLSCREEN_TIMEOUT_OPTIONS[s.fullscreen_timeout_idx]);
             showToast(fs_msg, 800);
+        } else if (settings_selection == 6) {
+            s.ips_palette_idx = (s.ips_palette_idx + 1) % IPS_PALETTE_COUNT;
+            settingsManager.save();
+            displayManager.applyDisplaySettings();
+            showToast(IPS_PALETTE_OPTIONS[s.ips_palette_idx], 800);
         }
         needs_redraw = true;
     }

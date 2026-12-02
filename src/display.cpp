@@ -66,6 +66,28 @@ static M5Canvas s_ips_canvas(&M5.Display);
 static uint8_t s_x_lut[240];
 static bool s_lut_init = false;
 
+static void getIpsPaletteColors(int idx, uint16_t& out_fg, uint16_t& out_dim) {
+    switch (idx) {
+        case 1: // GREEN
+            out_fg  = M5.Display.color565(0, 255, 110);
+            out_dim = M5.Display.color565(0, 95, 45);
+            break;
+        case 2: // AMBER
+            out_fg  = M5.Display.color565(255, 185, 0);
+            out_dim = M5.Display.color565(105, 70, 0);
+            break;
+        case 3: // WHITE
+            out_fg  = M5.Display.color565(235, 240, 245);
+            out_dim = M5.Display.color565(90, 95, 105);
+            break;
+        case 0: // CYAN
+        default:
+            out_fg  = M5.Display.color565(0, 238, 255);
+            out_dim = M5.Display.color565(0, 85, 95);
+            break;
+    }
+}
+
 static void blitVirtualOledToIps() {
     const uint8_t* buf = oled.getBufferPtr();
     if (!buf) return;
@@ -77,33 +99,53 @@ static void blitVirtualOledToIps() {
         s_lut_init = true;
     }
 
-    const bool inv = settingsManager.get().invert_display;
-    const uint16_t fg_col = inv ? TFT_BLACK : M5.Display.color565(0, 238, 255);
-    const uint16_t bg_col = inv ? M5.Display.color565(0, 238, 255) : TFT_BLACK;
+    const SettingsData& s = settingsManager.get();
+    uint16_t theme_fg = 0, theme_dim = 0;
+    getIpsPaletteColors(s.ips_palette_idx, theme_fg, theme_dim);
 
-    s_ips_canvas.fillSprite(bg_col);
+    const uint16_t fg_col = s.invert_display ? TFT_BLACK : theme_fg;
+    const uint16_t bg_col = s.invert_display ? theme_fg : TFT_BLACK;
 
+    // Resolve native panel 16-bit representation directly from M5Canvas
+    s_ips_canvas.drawPixel(0, 0, fg_col);
+    const uint16_t fg_native = static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0];
+    s_ips_canvas.drawPixel(0, 0, bg_col);
+    const uint16_t bg_native = static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0];
+
+    uint16_t* dst = static_cast<uint16_t*>(s_ips_canvas.getBuffer());
     for (int sy = 0; sy < 64; sy++) {
         const uint8_t* page_ptr = buf + (sy >> 3) * 128;
         const uint8_t bit_mask = static_cast<uint8_t>(1U << (sy & 7));
-        const int dy = sy * 2;
+        uint16_t* row0 = dst + (sy * 2) * 240;
+        uint16_t* row1 = row0 + 240;
         for (int dx = 0; dx < 240; dx++) {
-            if (page_ptr[s_x_lut[dx]] & bit_mask) {
-                s_ips_canvas.drawPixel(dx, dy, fg_col);
-                s_ips_canvas.drawPixel(dx, dy + 1, fg_col);
-            }
+            const uint16_t px = (page_ptr[s_x_lut[dx]] & bit_mask) ? fg_native : bg_native;
+            row0[dx] = px;
+            row1[dx] = px;
         }
     }
 
-    // Bottom 7px status strip with virtual RGB LED indicator
+    // Bottom 7px status strip: virtual RGB LED + battery gauge
     s_ips_canvas.fillRect(0, 128, 240, 7, TFT_BLACK);
-    s_ips_canvas.drawFastHLine(0, 128, 240, M5.Display.color565(0, 80, 95));
+    s_ips_canvas.drawFastHLine(0, 128, 240, theme_dim);
     if (ledManager.isMasterSwitchOn()) {
         CRGB lc = ledManager.getActiveColor();
         if (lc.r || lc.g || lc.b) {
             s_ips_canvas.fillCircle(8, 131, 2, M5.Display.color565(lc.r, lc.g, lc.b));
         }
     }
+
+    // Battery micro-gauge on bottom right (x=196..234, y=130..134)
+    int pct = battery.readPercentage();
+    bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+    uint16_t bat_col = chg ? TFT_GREEN : ((pct <= 20) ? TFT_RED : theme_fg);
+    s_ips_canvas.drawRect(196, 130, 38, 4, theme_dim);
+    s_ips_canvas.fillRect(234, 131, 2, 2, theme_dim);
+    int bw = (pct * 36) / 100;
+    if (bw > 0) {
+        s_ips_canvas.fillRect(197, 131, bw, 2, bat_col);
+    }
+
     s_ips_canvas.pushSprite(0, 0);
 }
 
@@ -345,7 +387,8 @@ void DisplayManager::drawAppSettings() {
             FONT_STYLE_OPTIONS[s.font_style_idx],
             FONT_SIZE_OPTIONS[s.font_size_idx],
             UI_OPTIONS_LIST[s.ui_option_idx],
-            FULLSCREEN_TIMEOUT_OPTIONS[s.fullscreen_timeout_idx]
+            FULLSCREEN_TIMEOUT_OPTIONS[s.fullscreen_timeout_idx],
+            IPS_PALETTE_OPTIONS[s.ips_palette_idx % IPS_PALETTE_COUNT]
         };
         drawSettingsMenuWithValues("DISPLAY", ui.display_items, vals, UICore::DISPLAY_ITEM_COUNT, ui.getSettingsSelection(), ui.getSettingsScrollOffset());
     } else if (sub == SettingsSubmenu::SENSORS) {

@@ -418,9 +418,9 @@ public:
         "DISPLAY TIMEOUT", "SLEEP TIME", "RAISE TO WAKE", "WIFI AUTO-OFF", "LOW POWER"
     };
 
-    static const int DISPLAY_ITEM_COUNT = 6;
+    static const int DISPLAY_ITEM_COUNT = 7;
     const char* display_items[DISPLAY_ITEM_COUNT] = {
-        "CONTRAST", "INVERT", "FONT STYLE", "FONT SIZE", "UI OPTIONS", "FULLSCREEN"
+        "CONTRAST", "INVERT", "FONT STYLE", "FONT SIZE", "UI OPTIONS", "FULLSCREEN", "IPS COLOR"
     };
 
     static const int SENSORS_ITEM_COUNT = 4;

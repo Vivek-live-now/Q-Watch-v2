@@ -97,6 +97,9 @@ void setup() {
 #ifdef ARDUINO
   if (s_safe_mode_active) {
     Serial.println("[SAFE BOOT] Repeated quick resets or brownout detected; disarming conflicting radios.");
+#if QWATCH_M5STICKS3
+    M5.Power.setExtOutput(false);
+#endif
     SettingsData& s = settingsManager.get();
     if (s.wifi_enabled && s.ble_enabled) {
       s.ble_enabled = false;

@@ -64,6 +64,7 @@ void SettingsManager::load() {
         else if (key == "font_style_idx") settings.font_style_idx = val.toInt();
         else if (key == "font_size_idx") settings.font_size_idx = val.toInt();
         else if (key == "fullscreen_timeout_idx") settings.fullscreen_timeout_idx = val.toInt();
+        else if (key == "ips_palette_idx") settings.ips_palette_idx = val.toInt() % IPS_PALETTE_COUNT;
         else if (key == "auto_record_enabled") settings.auto_record_enabled = (val == "1");
         else if (key == "auto_record_interval_idx") settings.auto_record_interval_idx = val.toInt();
         else if (key == "auto_record_target_idx") settings.auto_record_target_idx = val.toInt();
@@ -163,6 +164,7 @@ void SettingsManager::save() {
     out += "font_style_idx=" + String(settings.font_style_idx) + "\n";
     out += "font_size_idx=" + String(settings.font_size_idx) + "\n";
     out += "fullscreen_timeout_idx=" + String(settings.fullscreen_timeout_idx) + "\n";
+    out += "ips_palette_idx=" + String(settings.ips_palette_idx) + "\n";
     out += "auto_record_enabled=" + String(settings.auto_record_enabled ? "1" : "0") + "\n";
     out += "auto_record_interval_idx=" + String(settings.auto_record_interval_idx) + "\n";
     out += "auto_record_target_idx=" + String(settings.auto_record_target_idx) + "\n";

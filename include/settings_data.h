@@ -37,6 +37,7 @@ struct SettingsData {
     int font_style_idx = 0;       // 0: CUTE ROUNDED, 1: PIXEL RETRO, 2: MODERN TECH
     int font_size_idx = 1;        // 0: SMALL, 1: MEDIUM, 2: LARGE
     int fullscreen_timeout_idx = 0; // 0: OFF, 1: 3s, 2: 5s
+    int ips_palette_idx = 0;      // 0: CYAN, 1: GREEN, 2: AMBER, 3: WHITE
 
     // UNIFIED AUTO DATA RECORDING & SENSORS
     bool auto_record_enabled = false;    // Unified master switch (Default: OFF -> zero periodic timer wakeups)
@@ -145,6 +146,9 @@ static const int FONT_SIZE_COUNT = 3;
 
 static const char* const FULLSCREEN_TIMEOUT_OPTIONS[] = {"OFF", "3s", "5s"};
 static const int FULLSCREEN_TIMEOUT_COUNT = 3;
+
+static const char* const IPS_PALETTE_OPTIONS[] = {"CYAN", "GREEN", "AMBER", "WHITE"};
+static const int IPS_PALETTE_COUNT = 4;
 
 static const char* const SOUND_STYLE_OPTIONS[] = {"SILENT", "MODERN", "TACTICAL", "RETRO"};
 static const int SOUND_STYLE_COUNT = 4;
