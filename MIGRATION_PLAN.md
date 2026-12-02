@@ -70,13 +70,17 @@ All-digital layout avoiding strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GP
 
 ---
 
-### [ ] Layer 2 — Inputs, Power Governor & Hardware RTC
-- **Files to Study:** `include/button_manager.h`, `src/button_manager.cpp`, `include/power_manager.h`, `src/power_manager.cpp`, `include/battery.h`, `src/battery.cpp`, `include/clock.h`, `src/clock.cpp`, `include/timekeeping.h`, `src/timekeeping.cpp`, and sleep/input paths in `src/ui_core.cpp`.
-- **Known Areas to Check & Tune:**
-  - `PowerManager::calculateEstimatedRuntimeHours`: Update `NOMINAL_BATTERY_MAH` (`300.0f` → `250.0f` for M5StickS3) and current model for IPS backlight vs OLED.
-  - `PowerManager::executeSleep` & `UICore::enterDeepSleep`: Verify Light Sleep / Deep Sleep wakeups via `M5_BTN_A_PIN` / `M5_BTN_B_PIN` (and optional `BMI270` WOM / `M5PM1` sleep handling).
-  - `ButtonManager`: Audit `BtnA`/`BtnB` ergonomics across all sub-apps (`LONG_PRESS`, `REPEAT`, `DOUBLE_TAP`, `COMBO_EVT_*`) and confirm Hat rocker (`GPIO 1/8/2`) compile path (`QWATCH_ENABLE_HAT_ROCKER=1`).
-  - `Clock` (`RX8130`): Verify POSIX TZ ↔ UTC conversion on `RX8130` read/write and `M5.Rtc` initialization edge cases.
+### [x] Layer 2 — Inputs, Power Governor & Hardware RTC (**COMPLETED**)
+- **Commit:** `6dfdf98`
+- **Verified:**
+  - Host tests: `tests/test_layer2_host.cpp` (ButtonManager Option A + PowerManager 250 mAh model) and Layer 2 checks in `tests/test_suite.py` (tests 4, 14–24, 28, 32, 33, 36, 37, 49) — all passed.
+  - CI Run `46932857891` (`3m47s`): `RAM: 30.5% (99,912 / 327,680 B)`, `Flash: 57.9% (2,429,285 / 4,194,304 B)`.
+- **Completed Changes:**
+  - [`include/button_manager.h`](include/button_manager.h) & [`src/button_manager.cpp`](src/button_manager.cpp): Implemented Option A zero-solder 2-button routing (`<450ms` instant `UP`/`DN`, `450..1099ms` `OK`/`CANCEL` short on release, `>=1100ms` immediate `LONG_PRESS` with speaker threshold ticks and no double-fire, tap-and-hold `UP`/`DN` `LONG_PRESS` + `REPEAT`, cold-wake `absorbHeldButtons()`), plus fixed `QWATCH_ENABLE_HAT_ROCKER=1` hardware debounce isolation (`updateHardwareButtons()`).
+  - [`src/ui_core.cpp`](src/ui_core.cpp): Consumed `btnManager.getComboEvent()` (`COMBO_EVT_CANCEL_OK` quick exit in `APP_RUNNING` & `AirMouse` without leaking `hasAnyEvent()`), fixed `SleepEngine::DISPLAY_OFF` (`PERFORMANCE`) wake-loop bug in `enterDeepSleep()` & `loop()`, enabled both `M5_BTN_A_PIN` and `M5_BTN_B_PIN` sleep wakeups with RTC pullups + `M5.Power.setExtOutput(false)` in silent deep sleep wake.
+  - [`include/power_manager.h`](include/power_manager.h), [`src/power_manager.cpp`](src/power_manager.cpp), [`src/display.cpp`](src/display.cpp): Updated `NOMINAL_BATTERY_MAH` to `250.0f` and IPS current model (`formatProfileRuntimeEstimate()` in Battery Cockpit), added `BtnA`+`BtnB` RTC pullups + `setExtOutput(false)` before `esp_deep_sleep_start()`, and suppressed pre-sleep clear flash in `DisplayManager::setPowerSave(true)`.
+  - [`include/clock.h`](include/clock.h), [`src/clock.cpp`](src/clock.cpp), [`src/main.cpp`](src/main.cpp), [`src/wifi_portal.cpp`](src/wifi_portal.cpp), [`src/timekeeping.cpp`](src/timekeeping.cpp): Synced `timezone_idx` <-> `configManager.timezone` across boots and safe-mode, applied offline `setenv`/`tzset` refresh in `setTimezoneIdx()`, validated `RX8130` day/time bounds on boot, and guarded `AlarmManager::loop()` on `qclock.isTimeSet()`.
+  - [`include/settings_data.h`](include/settings_data.h), [`src/anim_engine.cpp`](src/anim_engine.cpp), [`tests/test_suite.py`](tests/test_suite.py), [`tests/test_layer2_host.cpp`](tests/test_layer2_host.cpp): Guarded `<Arduino.h>` / host test compilation and added C++ Layer 2 host unit suite.
 
 ---
 
