@@ -1,0 +1,123 @@
+# Q-Watch v2 Migration & Architecture Plan
+
+> **Purpose of this document:** Session handoff & step-by-step migration tracker for porting the full strategic [**Q-Watch v1**](https://github.com/Vivek-live-now/Q-Watch) embedded OS onto the **M5Stack M5StickS3 (K150)** without losing any of v1's original mechanisms or optimizations.
+
+---
+
+## 1. Core Working Agreement & Rules
+
+1. **Preserve original Q-Watch architecture & optimizations:** Never replace v1 subsystems (`qapp_loader`, `Q-Link`, `PowerManager`, `IREngine`, `PolySynth`, `MochiPet`, `AnimEngine`, `GestureAi`, `AirMouse`, `WirelessRecon`, `FileManager`, `SensorManager`) with simplified rewrites. Adapt **only the Hardware Abstraction Layer (HAL)** for M5StickS3.
+2. **Study → Discuss → Implement workflow:** For each remaining layer:
+   - Read and study all v1/v2 source files in that layer first.
+   - Surface subtle catches, hardware quirks, and concrete M5StickS3 upgrade opportunities.
+   - Discuss and agree on changes with the user before editing code.
+   - Verify with local host tests (`tests/`) and GitHub Actions (`Q-Watch v2 CI`).
+3. **Zero-soldering priority first:** Everything onboard M5StickS3 (`ST7789P3` IPS, `BtnA`/`BtnB`, `BMI270` IMU, `RX8130` RTC, `M5PM1` PMIC, `ES8311` 1W speaker, MEMS mic, IR TX/RX `46`/`42`, Wi-Fi/BLE) must work before requiring any external Hat soldering.
+
+---
+
+## 2. Target Hardware & Pinout Reference (`M5StickS3`)
+
+- **SoC / Memory:** `ESP32-S3-PICO-1-N8R8` (`8 MB` Quad Flash, `8 MB` OPI PSRAM, Dual-Core Xtensa LX7 @ 240 MHz)
+- **Onboard Peripherals (managed via `M5Unified` `^0.2.17`):**
+  - **Display:** `1.14"` `135×240` Color IPS (`ST7789P3`), driven at rotation `1` (`240×135`) via virtual `U8G2_M5STICK_VIRTUAL` (`128×64` `1024B` buffer → direct `M5Canvas` 2×/scaled blit + 7 px bezel)
+  - **Buttons:** `M5.BtnA` (GPIO 11, front) & `M5.BtnB` (GPIO 12, side). ⚠️ **`BtnPWR` is reserved by `M5PM1` PMIC** (single-click reset, double-click power off, long-press download mode) — do not bind UI actions to `BtnPWR`.
+  - **Audio:** `ES8311` 24-bit I2S codec + `AW8737` amp + `1W` speaker + MEMS mic. ⚠️ **`M5.Mic` and `M5.Speaker` share `I2S_NUM_0`** (mutually exclusive: must call `.end()` on one before `.begin()` on the other).
+  - **IR:** Onboard `IR_TX = GPIO 46`, `IR_RX = GPIO 42`. ⚠️ Disable speaker amp (`M5.Speaker.end()`) while `IREngine::startCapture()` is active.
+  - **IMU / RTC / PMIC:** `BMI270` 6-axis IMU (`M5.Imu`), `RX8130` hardware RTC (`M5.Rtc`), `M5PM1` PMIC (`M5.Power`, `250 mAh` LiPo).
+
+### Locked External Expansion Pinout (`include/hw_config.h`)
+All-digital layout avoiding strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GPIO 43/44`):
+
+| Subsystem | Pins | Location / Notes |
+| :--- | :--- | :--- |
+| **MicroSD (SPI)** | `SCK=5`, `CS=4`, `MISO=6`, `MOSI=7` | Top `Hat2-Bus` (`2.54 mm`, right pins 2/4/6/8) |
+| **3-Way Rocker** | `UP=1`, `OK=8`, `DOWN=2` | Top `Hat2-Bus` (`INPUT_PULLUP`, enable via `-DQWATCH_ENABLE_HAT_ROCKER=1`) |
+| **External I2C** | `SDA=9`, `SCL=10` | Bottom `Grove` (`2.0 mm`, cut 4-pin 2mm female header fits). ⚠️ Grove Pin 2 is `EXT_5V` (not 3.3V); feed raw 3.3V sensors from Hat2 `3V3_L2` (Pin 13L). |
+
+---
+
+## 3. Build & Verification Environment Notes
+
+- **Termux (`aarch64`):** Local `pio run` for `esp32s3` cannot run natively because PlatformIO does not publish `toolchain-xtensa-esp32s3` for Android `aarch64`.
+- **ESP32-S3 Firmware Build:** Verified via GitHub Actions workflow [`.github/workflows/platformio.yml`](.github/workflows/platformio.yml) (`pio run -e m5stack-sticks3`), which also uploads `firmware.bin`, `bootloader.bin`, and `partitions.bin` (`qwatch-v2-m5sticks3`).
+- **Local Host Tests:** Run `python3` / `g++ -DHOST_TEST` suites under [`tests/`](tests/) (do not use `/tmp` on Termux; compile test binaries inside `tests/` or `$TMPDIR` and delete after running).
+- **Important ESP32 HAL Gotchas:**
+  - `esp32-hal-gpio.h` defines `#define ANALOG 0xC0` — always prefix enum members (e.g. `FACE_ANALOG`).
+  - ESP32-S3 PIE has **no** unsigned saturating add (`ee.vadds.u8` does not exist; only signed `ee.vadds.s8/s16/s32`).
+  - Arduino defines `min`/`max` macros — use `std::min` / `std::max` (`<algorithm>`) for template calls.
+
+---
+
+## 4. Layer-by-Layer Migration Checklist
+
+### Baseline Status
+- `6e85751`: Full authentic Q-Watch v1 codebase (`include/`, `src/`, `apps/`, `data/`, `tools/`, `tests/`) ported onto initial M5StickS3 HAL.
+
+---
+
+### [x] Layer 1 — Flash Layout, Boot Guard, SIMD, GDMA & Display Pipeline (**COMPLETED**)
+- **Commits:** `6e85751`, `c52e184`
+- **Verified:**
+  - Host tests: `tests/test_simd_audit.py` (7/7), `tests/test_gdma_system_host.cpp` (4/4), `tests/test_wireframe_3d_host.cpp` — all passed.
+  - CI Run `46924326490` (`2m47s`): `RAM: 30.5% (99,880 / 327,680 B)`, `Flash: 57.9% (2,427,049 / 4,194,304 B)`.
+- **Completed Changes:**
+  - [`partitions_8MB.csv`](partitions_8MB.csv) + [`platformio.ini`](platformio.ini): Custom `4 MB` `app0` + `~3.88 MB` (`0x3E0000`) LittleFS layout (`qio_opi` PSRAM).
+  - [`src/display.cpp`](src/display.cpp) + [`include/display.h`](include/display.h): `U8G2_M5STICK_VIRTUAL` preserving the `1024B` `oled.getBufferPtr()` contract + direct raw `uint16_t*` blit to `240×135` `ST7789P3` (`M5Canvas`) + 7 px bezel with virtual RGB LED dot (`ledManager.getActiveColor()`) and battery micro-gauge.
+  - [`include/settings_data.h`](include/settings_data.h), [`src/settings_data.cpp`](src/settings_data.cpp), [`include/ui_core.h`](include/ui_core.h), [`src/ui_core.cpp`](src/ui_core.cpp): Added `IPS COLOR` selector (`CYAN`, `GREEN`, `AMBER`, `WHITE`).
+  - [`src/simd_accel.cpp`](src/simd_accel.cpp): Corrected upper-angle `s_sin_lut_q14` values (`0°..90°`).
+  - [`src/main.cpp`](src/main.cpp): Added `M5.Power.setExtOutput(false)` in `s_safe_mode_active` brownout/boot-loop guard.
+
+---
+
+### [ ] Layer 2 — Inputs, Power Governor & Hardware RTC
+- **Files to Study:** `include/button_manager.h`, `src/button_manager.cpp`, `include/power_manager.h`, `src/power_manager.cpp`, `include/battery.h`, `src/battery.cpp`, `include/clock.h`, `src/clock.cpp`, `include/timekeeping.h`, `src/timekeeping.cpp`, and sleep/input paths in `src/ui_core.cpp`.
+- **Known Areas to Check & Tune:**
+  - `PowerManager::calculateEstimatedRuntimeHours`: Update `NOMINAL_BATTERY_MAH` (`300.0f` → `250.0f` for M5StickS3) and current model for IPS backlight vs OLED.
+  - `PowerManager::executeSleep` & `UICore::enterDeepSleep`: Verify Light Sleep / Deep Sleep wakeups via `M5_BTN_A_PIN` / `M5_BTN_B_PIN` (and optional `BMI270` WOM / `M5PM1` sleep handling).
+  - `ButtonManager`: Audit `BtnA`/`BtnB` ergonomics across all sub-apps (`LONG_PRESS`, `REPEAT`, `DOUBLE_TAP`, `COMBO_EVT_*`) and confirm Hat rocker (`GPIO 1/8/2`) compile path (`QWATCH_ENABLE_HAT_ROCKER=1`).
+  - `Clock` (`RX8130`): Verify POSIX TZ ↔ UTC conversion on `RX8130` read/write and `M5.Rtc` initialization edge cases.
+
+---
+
+### [ ] Layer 3 — Sensors, Filtering, TinyML Gesture AI & 3D Engine
+- **Files to Study:** `include/sensors.h`, `src/sensors.cpp`, `include/gesture_ai.h`, `src/gesture_ai.cpp`, `include/air_mouse.h`, `src/air_mouse.cpp`, `include/wireframe_3d.h`, `src/wireframe_3d.cpp`, `include/max30102_manager.h`, `src/max30102_manager.cpp`.
+- **Known Areas to Check & Tune:**
+  - Verify `M5.Imu` (`BMI270`) axis orientation vs `MPU-6500` in `MadgwickAHRSupdate`, `calibrateLevel`, `Pedometer`, `AirMouse`, and `GestureAi` (check sign/axis alignment on M5StickS3 at rotation `1`).
+  - Ensure Grove I2C (`GPIO 9/10`) safely handles empty bus (no hang/false retries) AND powers/probes `BME280`, `QMC5883P`, `MAX30102` cleanly when plugged in (`M5.Power.setExtOutput` awareness).
+  - Run `tests/test_mag_filter_host.cpp` and `tests/test_wireframe_3d_host.cpp`.
+
+---
+
+### [ ] Layer 4 — Audio (`PolySynth` + `SoundManager`), `MochiPet` & `AnimEngine`
+- **Files to Study:** `include/sound_manager.h`, `src/sound_manager.cpp`, `include/poly_synth.h`, `src/poly_synth.cpp`, `include/mochi_pet.h`, `src/mochi_pet.cpp`, `include/mochi_faces.h`, `include/anim_engine.h`, `src/anim_engine.cpp`.
+- **Known Areas to Check & Tune:**
+  - Upgrade `PolySynth` from single-voice `setToneDuty()` buzzer emulation to real 4-channel I2S PCM playback via `M5.Speaker.playRaw()` using `simd_mix_audio_8bit()`!
+  - Fix `SoundManager::applyPwmTone()` fixed `1200 ms` tone length vs `SoundManager::stop()` timing on `M5.Speaker`.
+  - Verify `MochiPet` + `AnimEngine` (`data/mochi/*.anim`, `data/boot/*`, `data/anim/*`) with `4 MB` LittleFS image (`uploadfs`), and run `tests/test_mochi_system.cpp`, `tests/test_poly_synth_host.cpp`, `tests/test_anim_system.cpp`.
+
+---
+
+### [ ] Layer 5 — `IREngine`, Micro-ELF `.qapp` Loader & `FileManager`
+- **Files to Study:** `include/ir_engine.h`, `src/ir_engine.cpp`, `include/qapp_loader.h`, `src/qapp_loader.cpp`, `include/qwatch_api.h`, `include/file_manager.h`, `src/file_manager.cpp`, `apps/`.
+- **Known Areas to Check & Tune:**
+  - Audit `IREngine` (`IR_TX = 46`, `IR_RX = 42`): verify `irsend.calibrate()` / polarity / `M5.Speaker` re-init volume after `stopCapture()`, and test `.ir` parsing + TV-B-Gone.
+  - Audit `QAppLoader` (`code_memory` in `MALLOC_CAP_EXEC | MALLOC_CAP_INTERNAL`, `data_memory` in OPI PSRAM) + `live_get_button_state()` + `QWatchAPI` capabilities (`QAPP_CAP_ALL` vs onboard sensors).
+  - Audit `FileManager` path sandboxing (`isPathSafe`), Web File Server, and prepare optional Hat2 **MicroSD** (`SD_CS=4, SCK=5, MISO=6, MOSI=7`) mount hook alongside LittleFS.
+  - Run `tests/test_qapp_system.cpp`.
+
+---
+
+### [ ] Layer 6 — `Q-Link` Android Companion, Wi-Fi Portal & `WirelessRecon`
+- **Files to Study:** `include/qlink.h`, `src/qlink.cpp`, `include/wifi_portal.h`, `src/wifi_portal.cpp`, `include/weather.h`, `src/weather.cpp`, `include/wireless_recon.h`, `src/wireless_recon.cpp`.
+- **Known Areas to Check & Tune:**
+  - Verify `QLinkEngine` BLE GATT (`FE50..FE54`), `QLinkCompactTelemetry`, `1024B` live display streaming, `.qapp`/`.anim` sideloading, and Wi-Fi WebSocket/HTTP compatibility with the existing `Q-Link` Android app in `Q-Watch/android/`.
+  - Verify `WifiPortal` SoftAP + captive portal + NTP/Weather sync + `WirelessRecon` (`BLE` radar, `Wi-Fi` spectrum, deauth IDS, packet monitor) under M5StickS3 radio coexistence.
+  - Run `tests/test_qlink.cpp`, `tests/test_wireless_recon.cpp`, and full `pytest tests/test_suite.py -v`.
+
+---
+
+### [ ] Post-SSC CGL Hardware Phase — Physical Hat & Exclusives
+- Wire Top `Hat2-Bus` (`MicroSD` + `3-Way Rocker`, set `-DQWATCH_ENABLE_HAT_ROCKER=1`) and Bottom `Grove` (`BME280`, `QMC5883P`, `MAX30102` powered from `3V3_L2`).
+- Flash LittleFS `data/` (`pio run -e m5stack-sticks3 -t uploadfs`) and hardware-test all 6 layers on M5StickS3.
+- Optional M5StickS3 exclusives (only after v1 parity): `M5.Mic` spectrum/voice triggers (respecting `M5.Speaker.end()`/`begin()` exclusive I2S handoff) and optional native color mode extensions.
