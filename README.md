@@ -32,7 +32,31 @@
   - **TinyML Gesture AI**, **Wi-Fi/BLE Recon Suite**, and **Q-Link Android Companion** compatibility
 - **New v2.0 Capabilities:**
   - **I2S Polyphonic Synth & Voice Lab:** True 1W speaker output + MEMS microphone audio visualizer / voice notes
-  - **Modular Tactical Hat (Grove / Hat2-Bus):** Detachable expansion board carrying **BME280**, **QMC5883P Magnetometer**, **MAX30102 Pulse Oximeter**, and **MicroSD Card Storage** for large `.ir` databases, color animations, and audio packs
+  - **All-in-One Top Hat2-Bus Expansion (No Grove Cable Required):** Single detachable top hat carrying **MicroSD Card Storage**, **BME280**, **QMC5883P Magnetometer**, **MAX30102 Pulse Oximeter**, and a **3-Way Rocker Switch** (`UP` / `OK` / `DOWN`)
+
+---
+
+## 📌 Top Hat2-Bus Pin Allocation (`hw_config.h`)
+
+Designed to fit **MicroSD + External I2C + 3-Way Rocker** cleanly onto the top **16-pin Hat2-Bus** without touching ESP32-S3 strapping pins (`GPIO 0`, `GPIO 3`), `UART0` (`GPIO 43/44`), or requiring a bottom Grove connector.
+
+| Subsystem | Signal | ESP32-S3 GPIO | Hat2-Bus Pin | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **MicroSD (SPI)** | `SD_SCK` | `GPIO 5` | Pin 2 (Right) | Hardware SPI clock |
+| | `SD_CS` | `GPIO 4` | Pin 4 (Right) | Chip Select |
+| | `SD_MISO` | `GPIO 6` | Pin 6 (Right) | Master In Slave Out |
+| | `SD_MOSI` | `GPIO 7` | Pin 8 (Right) | Master Out Slave In |
+| **External I2C** | `EXT_SDA` | `GPIO 1` | Pin 7 (Left) | Shared bus: BME280, QMC5883P, MAX30102 |
+| | `EXT_SCL` | `GPIO 2` | Pin 14 (Right) | Isolated from internal IMU/PMIC I2C |
+| **3-Way Rocker** | `ROCKER_ADC` | `GPIO 8` | Pin 9 (Left) | `ADC1_CH7` (Wi-Fi/BLE safe) resistor ladder |
+| **Power** | `3.3V` / `GND` | `3V3_L2` / `GND` | Pin 13 / Pin 1 (Left) | Regulated 3.3V rail for sensors & pull-up |
+
+### 3-Way Rocker 1-Pin Resistor Ladder (`GPIO 8`)
+- Pull `GPIO 8` up to `3V3_L2` through a **`10 kΩ`** resistor, and wire the momentary rocker contacts to `GND`:
+  - **`UP`**: Direct to `GND` (`0 Ω` → `~0 mV`, threshold `< 500 mV`)
+  - **`OK`**: `4.7 kΩ` to `GND` (`~1055 mV`, threshold `500–1500 mV`)
+  - **`DOWN`**: `15 kΩ` (or two `10 kΩ` in series = `20 kΩ`) to `GND` (`~1980–2200 mV`, threshold `1500–2650 mV`)
+  - **`IDLE`**: Open (`3300 mV`, `>= 2650 mV`)
 
 ---
 
