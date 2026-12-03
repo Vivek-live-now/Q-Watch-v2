@@ -131,13 +131,13 @@ void ButtonManager::updateM5Button(bool is_pressed, bool was_pressed, bool was_r
             if (buttons[hold_id].pending_event == BTN_EVT_NONE) {
                 buttons[hold_id].pending_event = BTN_EVT_SHORT_PRESS;
             }
-            playHoldTick(2200, 10);
+            playHoldTick(988, 14);
         } else if (st.stage == 1 && held >= M5_LONG_HOLD_MS) {
             st.stage = 2;
             if (buttons[hold_id].pending_event == BTN_EVT_NONE) {
                 buttons[hold_id].pending_event = BTN_EVT_LONG_PRESS;
             }
-            playHoldTick(2900, 14);
+            playHoldTick(1319, 18);
         }
     }
 
@@ -240,8 +240,8 @@ void ButtonManager::processM5Inputs(bool a_pressed, bool a_was_pressed, bool a_w
     bool combo_triggered = (a_was_pressed && b_pressed && !m5_btn_a.ignore_until_release && !m5_btn_b.ignore_until_release) ||
                            (b_was_pressed && a_pressed && !m5_btn_a.ignore_until_release && !m5_btn_b.ignore_until_release);
 
-    updateM5Button(a_pressed, a_was_pressed, a_was_released, now_ms, BTN_ID_UP, BTN_ID_OK, m5_btn_a);
-    updateM5Button(b_pressed, b_was_pressed, b_was_released, now_ms, BTN_ID_DN, BTN_ID_CANCEL, m5_btn_b);
+    updateM5Button(a_pressed, a_was_pressed, a_was_released, now_ms, BTN_ID_DN, BTN_ID_OK, m5_btn_a);
+    updateM5Button(b_pressed, b_was_pressed, b_was_released, now_ms, BTN_ID_UP, BTN_ID_CANCEL, m5_btn_b);
 
     if (combo_triggered) {
         pending_combo = COMBO_EVT_CANCEL_OK;
@@ -271,9 +271,9 @@ void ButtonManager::loop() {
     // Top Hat2-Bus 3-way rocker (UP=1, OK=8, DN=2) + onboard M5.BtnB (GPIO 12) as CANCEL
     updateHardwareButtons();
 #else
-    // Onboard M5.BtnA (front, GPIO 11) & M5.BtnB (side, GPIO 12) zero-solder Option A routing:
-    //   BtnA <280ms -> UP (SHORT on release), >=280ms -> OK (SHORT immediate), >=1000ms -> OK (LONG_PRESS)
-    //   BtnB <280ms -> DN (SHORT on release), >=280ms -> CANCEL (SHORT immediate), >=1000ms -> CANCEL (LONG_PRESS)
+    // Onboard M5.BtnA (front, GPIO 11) & M5.BtnB (top-edge, GPIO 12) zero-solder Option A routing:
+    //   BtnA <280ms -> DN (SHORT on release), >=280ms -> OK (SHORT immediate), >=1000ms -> OK (LONG_PRESS)
+    //   BtnB <280ms -> UP (SHORT on release), >=280ms -> CANCEL (SHORT immediate), >=1000ms -> CANCEL (LONG_PRESS)
     //   Holding BtnB + clicking BtnA (or simultaneous chord) -> COMBO_EVT_CANCEL_OK
     processM5Inputs(M5.BtnA.isPressed(), M5.BtnA.wasPressed(), M5.BtnA.wasReleased(),
                     M5.BtnB.isPressed(), M5.BtnB.wasPressed(), M5.BtnB.wasReleased(),

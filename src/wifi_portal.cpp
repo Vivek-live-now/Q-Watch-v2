@@ -106,22 +106,42 @@ void WifiPortal::disableWifi() {
     state = WifiState::OFF;
 }
 
+static uint32_t s_wifi_scan_started_ms = 0;
+
 void WifiPortal::startScan() {
     if (!settingsManager.get().wifi_enabled) {
         settingsManager.get().wifi_enabled = true;
         settingsManager.save();
     }
 
-    WiFi.mode(WIFI_STA);
+    if (state == WifiState::PORTAL) {
+        WiFi.mode(WIFI_AP_STA);
+    } else {
+        // Clear pending STA connect attempts that can cause ESP32 WiFi.scanNetworks() to fail (-2)
+        if (WiFi.status() != WL_CONNECTED) {
+            WiFi.disconnect(false);
+        }
+        WiFi.mode(WIFI_STA);
+    }
     configurePowerSave();
     applyTxPower();
 
     WiFi.scanDelete();
-    int res = WiFi.scanNetworks(true);
+    delay(20);
+    int res = WiFi.scanNetworks(true, true);
+    if (res == WIFI_SCAN_FAILED) {
+        delay(50);
+        res = WiFi.scanNetworks(true, true);
+    }
     if (res != WIFI_SCAN_FAILED) {
         scan_in_progress = true;
         scanned_count = 0;
+        s_wifi_scan_started_ms = millis();
+    } else {
+        scan_in_progress = false;
+        scanned_count = 0;
     }
+    ui.forceRedraw();
 }
 
 void WifiPortal::connectToNetwork(const String& ssid, const String& password) {
@@ -214,9 +234,12 @@ void WifiPortal::loop() {
                 scanned_networks[i].encrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
             }
             WiFi.scanDelete();
-        } else if (n == WIFI_SCAN_FAILED) {
+            ui.forceRedraw();
+        } else if (n == WIFI_SCAN_FAILED || (millis() - s_wifi_scan_started_ms > 10000)) {
             scan_in_progress = false;
             scanned_count = 0;
+            WiFi.scanDelete();
+            ui.forceRedraw();
         }
     }
 

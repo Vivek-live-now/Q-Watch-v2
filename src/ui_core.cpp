@@ -387,8 +387,8 @@ void UICore::loop() {
 
     if (current_state == UIState::APP_IR && (ir_submenu == IrSubmenu::IR_READ_WAIT || ir_submenu == IrSubmenu::QUICK_REMOTE_WAIT)) {
         if (irEngine.checkCapturedSignal(ir_captured_btn)) {
-            soundManager.playNavSelect();
             irEngine.stopCapture();
+            soundManager.playNavSelect();
             if (ir_submenu == IrSubmenu::IR_READ_WAIT) {
                 ir_submenu = IrSubmenu::IR_READ_RESULT;
             } else {
@@ -563,12 +563,13 @@ void UICore::loop() {
             needs_redraw = true;
             return;
         } else if (current_state == UIState::APP_IR) {
-            soundManager.playNavBack();
             if (irEngine.isCarrierTestActive()) irEngine.stopCarrierTest();
             if (irEngine.isCapturing()) irEngine.stopCapture();
             if (irEngine.isTvBGoneRunning()) irEngine.stopTvBGone();
+            soundManager.playNavBack();
 
             if (ir_submenu == IrSubmenu::MAIN) {
+                irEngine.releaseExtPower(sensors.isBmeOk() || sensors.isMagOk() || max30102Manager.isAvailable());
                 current_state = UIState::MAIN_MENU;
                 menu_selection = 5;
                 menu_scroll_offset = 3;
@@ -2081,6 +2082,12 @@ void UICore::handleWifiScanInput() {
 
     ButtonEvent ok_evt = btnManager.getEvent(BTN_ID_OK);
     if (ok_evt == BTN_EVT_SHORT_PRESS) {
+        if (count == 0) {
+            soundManager.playNavSelect();
+            wifiPortal.startScan();
+            needs_redraw = true;
+            return;
+        }
         if (count > 0 && settings_selection < count) {
             soundManager.playNavSelect();
             const ScannedNetwork* nets = wifiPortal.getScannedNetworks();

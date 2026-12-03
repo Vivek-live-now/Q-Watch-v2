@@ -285,11 +285,19 @@ void WirelessRecon::startChannelScan() {
     }
 
 #ifdef ARDUINO
-    WiFi.disconnect(false);
     WiFi.mode(WIFI_STA);
+    WiFi.disconnect(false);
     applyReconWifiCoex();
     WiFi.scanDelete();
-    WiFi.scanNetworks(true, false, false, 250); // fast asynchronous scan
+    delay(20);
+    int res = WiFi.scanNetworks(true, true, false, 200);
+    if (res == WIFI_SCAN_FAILED) {
+        delay(50);
+        res = WiFi.scanNetworks(true, true, false, 200);
+    }
+    if (res == WIFI_SCAN_FAILED) {
+        channel_scanning = false;
+    }
 #endif
 }
 
@@ -514,6 +522,10 @@ void WirelessRecon::loop() {
                 }
             }
             best_channel = best_ch;
+            channel_scanning = false;
+            applyReconWifiCoex();
+        } else if (n == WIFI_SCAN_FAILED || (now - last_channel_scan_time > 10000)) {
+            WiFi.scanDelete();
             channel_scanning = false;
             applyReconWifiCoex();
         }

@@ -89,6 +89,7 @@ IREngine::IREngine() :
     irsend(IR_TX, false, true),
     irrecv(IR_RX, 1024, 50, true),
     capturing(false),
+    ext_pwr_forced(false),
     api_rx_cached(false),
     calibrated_offset(0),
     polarity_inverted(false),
@@ -99,6 +100,28 @@ IREngine::IREngine() :
     tv_bgone_last_tx(0),
     carrier_test_active(false),
     carrier_freq(38000) {
+}
+
+void IREngine::ensureExtPower() {
+#if QWATCH_M5STICKS3
+    // On M5StickS3, M5PM1 EXT_5V powers the onboard IR TX LED and IR RX module
+    if (!M5.Power.getExtOutput()) {
+        M5.Power.setExtOutput(true);
+        ext_pwr_forced = true;
+        delay(25);
+    }
+#endif
+}
+
+void IREngine::releaseExtPower(bool keep_ext_power) {
+#if QWATCH_M5STICKS3
+    if (ext_pwr_forced && !keep_ext_power) {
+        M5.Power.setExtOutput(false);
+    }
+    ext_pwr_forced = false;
+#else
+    (void)keep_ext_power;
+#endif
 }
 
 void IREngine::begin() {
@@ -334,6 +357,7 @@ bool IREngine::sendParsed(const String& protocol, uint32_t address, uint32_t com
     if (capturing) {
         stopCapture();
     }
+    ensureExtPower();
 
     if (p.equalsIgnoreCase("RCA")) {
         if (bits != 24) return false;
@@ -435,6 +459,7 @@ bool IREngine::sendRaw(const uint16_t* timings, size_t count, uint32_t frequency
     if (capturing) {
         stopCapture();
     }
+    ensureExtPower();
     uint16_t khz = (frequency > 1000) ? (frequency / 1000) : (frequency > 0 ? frequency : 38);
     irsend.sendRaw(timings, count, khz);
     return true;
@@ -463,9 +488,11 @@ void IREngine::startCapture() {
     if (capturing) return;
     api_rx_cached = false;
 #if QWATCH_M5STICKS3
-    // M5StickS3 shares amp/IR path: silence and release speaker amp before enabling IR RX
+    // M5StickS3 shares amp/IR path: silence and disable AW8737/ES8311 speaker stage before IR RX
     soundManager.stop();
     M5.Speaker.end();
+    ensureExtPower();
+    delay(15);
 #endif
     irrecv.enableIRIn();
     capturing = true;
@@ -790,6 +817,7 @@ std::vector<String> IREngine::listIrFiles() {
 
 void IREngine::startTvBGone() {
     if (tv_bgone_codes.empty()) loadDefaultTvBGoneCodes();
+    ensureExtPower();
     tv_bgone_idx = 0;
     tv_bgone_last_tx = 0;
     tv_bgone_running = true;
@@ -916,6 +944,7 @@ std::vector<String> IREngine::getFavoritesList() {
 }
 
 void IREngine::startCarrierTest(uint32_t freq_hz) {
+    ensureExtPower();
     carrier_freq = freq_hz;
     carrier_test_active = true;
 
@@ -938,6 +967,7 @@ void IREngine::stopCarrierTest() {
 
 void IREngine::pulseLedDc(uint32_t duration_ms) {
     if (carrier_test_active) stopCarrierTest();
+    ensureExtPower();
     pinMode(IR_TX, OUTPUT);
     digitalWrite(IR_TX, polarity_inverted ? LOW : HIGH); // turn LED fully on
     delay(duration_ms);
@@ -956,6 +986,8 @@ bool IREngine::runLoopbackTest(String& out_result) {
         soundManager.stop();
         M5.Speaker.end();
     }
+    ensureExtPower();
+    delay(15);
 #endif
     irrecv.enableIRIn();
     delay(30);

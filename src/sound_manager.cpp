@@ -5,6 +5,7 @@
 
 #if QWATCH_M5STICKS3
 #include <M5Unified.h>
+#include <math.h>
 #endif
 
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
@@ -13,30 +14,30 @@
 
 SoundManager soundManager;
 
-// Predefined effects sequences
-const SoundNote seq_boot[] = { {1800, 80}, {2200, 80}, {2700, 150} };
-const SoundNote seq_wake[] = { {2400, 60}, {2700, 100} };
-const SoundNote seq_sleep[] = { {2700, 60}, {2000, 100} };
-const SoundNote seq_notify[] = { {2700, 60}, {0, 30}, {2700, 60} };
-const SoundNote seq_warning[] = { {1500, 120}, {0, 40}, {1500, 120} };
-const SoundNote seq_alert[] = { {3000, 80}, {0, 30}, {3000, 80}, {0, 30}, {3000, 120} };
-const SoundNote seq_qbranch[] = { {2200, 70}, {2700, 90}, {2400, 70}, {3100, 150} };
+// Predefined musical effects sequences (tuned for M5StickS3 ES8311 + 1W speaker)
+const SoundNote seq_boot[] = { {523, 75}, {659, 75}, {784, 85}, {1175, 160} };
+const SoundNote seq_wake[] = { {587, 55}, {880, 95} };
+const SoundNote seq_sleep[] = { {784, 60}, {523, 105} };
+const SoundNote seq_notify[] = { {1047, 70}, {0, 35}, {1319, 110} };
+const SoundNote seq_warning[] = { {659, 95}, {0, 40}, {523, 95}, {0, 40}, {659, 110} };
+const SoundNote seq_alert[] = { {988, 75}, {0, 30}, {1319, 75}, {0, 30}, {988, 120} };
+const SoundNote seq_qbranch[] = { {659, 75}, {698, 75}, {740, 75}, {988, 150} };
 
-// UI Navigation Sequences
-const SoundNote seq_mod_move[] = { {2700, 15} };
-const SoundNote seq_mod_sel[] = { {2900, 30} };
-const SoundNote seq_mod_back[] = { {2200, 35} };
+// UI Navigation Sequences (subtle, crisp intervals instead of harsh piezo beeps)
+const SoundNote seq_mod_move[] = { {880, 14} };
+const SoundNote seq_mod_sel[] = { {880, 22}, {1319, 42} };
+const SoundNote seq_mod_back[] = { {988, 22}, {659, 38} };
 
-const SoundNote seq_tac_move[] = { {1800, 10} };
-const SoundNote seq_tac_sel[] = { {2400, 12} };
-const SoundNote seq_tac_back[] = { {1500, 20} };
+const SoundNote seq_tac_move[] = { {587, 12} };
+const SoundNote seq_tac_sel[] = { {784, 18}, {1047, 30} };
+const SoundNote seq_tac_back[] = { {659, 16}, {494, 24} };
 
-const SoundNote seq_ret_move[] = { {1000, 25} };
-const SoundNote seq_ret_sel[] = { {1500, 30}, {2500, 30} };
-const SoundNote seq_ret_back[] = { {1500, 30}, {800, 30} };
+const SoundNote seq_ret_move[] = { {659, 20} };
+const SoundNote seq_ret_sel[] = { {784, 28}, {1047, 40} };
+const SoundNote seq_ret_back[] = { {784, 28}, {523, 40} };
 
-// Long beep for launching apps
-const SoundNote seq_app_launch[] = { {2700, 220} };
+// Crisp three-step launch chime
+const SoundNote seq_app_launch[] = { {659, 35}, {988, 45}, {1319, 95} };
 
 // Iconic & Cute Jukebox Tunes
 const SoundNote seq_mario[] = {
@@ -104,9 +105,11 @@ SoundManager::SoundManager() :
 
 void SoundManager::reinitHardware() {
 #if QWATCH_M5STICKS3
-    M5.Speaker.stop();
-    int vol = getVolumePct();
-    M5.Speaker.setVolume(isMasterSwitchOn() ? static_cast<uint8_t>((vol * 255) / 100) : 0);
+    if (M5.Speaker.isEnabled()) {
+        M5.Speaker.stop();
+        int vol = getVolumePct();
+        M5.Speaker.setVolume(isMasterSwitchOn() ? static_cast<uint8_t>((vol * 255) / 100) : 0);
+    }
 #elif defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
     gpio_deep_sleep_hold_dis();
     gpio_hold_dis((gpio_num_t)BUZZER_PIN);
@@ -132,7 +135,9 @@ void SoundManager::setMasterSwitch(bool state) {
     settingsManager.get().sound_master_on = state;
     settingsManager.save();
 #if QWATCH_M5STICKS3
-    M5.Speaker.setVolume(state ? static_cast<uint8_t>((getVolumePct() * 255) / 100) : 0);
+    if (M5.Speaker.isEnabled()) {
+        M5.Speaker.setVolume(state ? static_cast<uint8_t>((getVolumePct() * 255) / 100) : 0);
+    }
 #endif
     if (!state) {
         stop();
@@ -149,7 +154,9 @@ void SoundManager::setVolumePct(int pct) {
     settingsManager.get().volume_pct = pct;
     settingsManager.save();
 #if QWATCH_M5STICKS3
-    M5.Speaker.setVolume(isMasterSwitchOn() ? static_cast<uint8_t>((pct * 255) / 100) : 0);
+    if (M5.Speaker.isEnabled()) {
+        M5.Speaker.setVolume(isMasterSwitchOn() ? static_cast<uint8_t>((pct * 255) / 100) : 0);
+    }
 #endif
 }
 
@@ -182,7 +189,9 @@ void SoundManager::setStyle(SoundStyle style) {
 
 void SoundManager::stop() {
 #if QWATCH_M5STICKS3
-    M5.Speaker.stop();
+    if (M5.Speaker.isEnabled()) {
+        M5.Speaker.stop(0);
+    }
 #else
     ledcWrite(BUZZER_LEDC_CHANNEL, 0);
 #endif
@@ -191,16 +200,82 @@ void SoundManager::stop() {
     active_duty_pct = 0;
 }
 
+#if QWATCH_M5STICKS3
+static constexpr uint32_t SPK_PCM_RATE = 16000;
+static constexpr size_t SPK_PCM_MAX_SAMPLES = 8000; // 500 ms at 16 kHz
+static uint8_t s_spk_pcm_buf[SPK_PCM_MAX_SAMPLES];
+static int8_t s_sine_lut[256];
+static bool s_lut_ready = false;
+
+static void ensure_sine_lut() {
+    if (s_lut_ready) return;
+    for (int i = 0; i < 256; i++) {
+        float rad = (2.0f * 3.14159265f * (float)i) / 256.0f;
+        float wave = 0.72f * sinf(rad) + 0.20f * sinf(2.0f * rad) + 0.08f * sinf(3.0f * rad);
+        int v = (int)lroundf(wave * 110.0f);
+        if (v > 115) v = 115;
+        if (v < -115) v = -115;
+        s_sine_lut[i] = (int8_t)v;
+    }
+    s_lut_ready = true;
+}
+#endif
+
 void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t duration_ms) {
 #if QWATCH_M5STICKS3
+    if (!M5.Speaker.isEnabled()) return;
     if (freq == 0 || duty_pct == 0 || !isMasterSwitchOn() || getVolumePct() == 0) {
-        M5.Speaker.stop();
+        M5.Speaker.stop(0);
         return;
     }
     uint8_t spk_vol = static_cast<uint8_t>((getVolumePct() * 255) / 100);
     M5.Speaker.setVolume(spk_vol);
-    uint32_t dur = (duration_ms > 0) ? duration_ms : UINT32_MAX;
-    M5.Speaker.tone(static_cast<float>(freq), dur);
+
+    if (duration_ms == 0) {
+        // Continuous tone mode (e.g. Synth / PolySynth non-I2S fallback)
+        M5.Speaker.tone(static_cast<float>(freq), UINT32_MAX, 0, true);
+        return;
+    }
+
+    ensure_sine_lut();
+    size_t count = ((size_t)duration_ms * SPK_PCM_RATE) / 1000;
+    if (count < 64) count = 64;
+    if (count > SPK_PCM_MAX_SAMPLES) count = SPK_PCM_MAX_SAMPLES;
+
+    // Synthesize warm harmonic PCM with clickless 3ms attack + natural decay envelope
+    uint32_t phase = 0;
+    uint32_t phase_inc = (uint32_t)(((uint64_t)freq << 32) / SPK_PCM_RATE);
+    size_t attack_len = (SPK_PCM_RATE * 3) / 1000;  // 3 ms soft attack
+    size_t release_len = (SPK_PCM_RATE * 5) / 1000; // 5 ms soft tail
+    if (attack_len > count / 4) attack_len = count / 4;
+    if (release_len > count / 3) release_len = count / 3;
+
+    // Gentle duty scaling keeps chimes smooth rather than clipped
+    uint32_t duty_scale = (duty_pct >= 50) ? 256 : (uint32_t)(128 + ((uint32_t)duty_pct * 128) / 50);
+
+    for (size_t i = 0; i < count; i++) {
+        uint8_t lut_idx = (uint8_t)(phase >> 24);
+        int32_t sample = s_sine_lut[lut_idx];
+
+        // Exponential decay down to ~35% sustain across note duration for warm bell character
+        uint32_t decay_q8 = 256 - (uint32_t)((i * 155) / count);
+        uint32_t env_q8 = decay_q8;
+        if (i < attack_len && attack_len > 0) {
+            env_q8 = (env_q8 * (uint32_t)i) / (uint32_t)attack_len;
+        }
+        size_t from_end = count - 1 - i;
+        if (from_end < release_len && release_len > 0) {
+            env_q8 = (env_q8 * (uint32_t)from_end) / (uint32_t)release_len;
+        }
+
+        int32_t out = 128 + ((sample * (int32_t)env_q8 * (int32_t)duty_scale) >> 16);
+        if (out < 0) out = 0;
+        if (out > 255) out = 255;
+        s_spk_pcm_buf[i] = (uint8_t)out;
+        phase += phase_inc;
+    }
+
+    M5.Speaker.playRaw(s_spk_pcm_buf, count, SPK_PCM_RATE, false, 1, 0, true);
 #else
     (void)duration_ms;
     if (freq == 0 || duty_pct == 0) {
@@ -276,13 +351,13 @@ void SoundManager::loop() {
     }
 }
 
-void SoundManager::playBoot() { playSequence(seq_boot, 3); }
-void SoundManager::playWake() { playSequence(seq_wake, 2); }
-void SoundManager::playSleep() { playSequence(seq_sleep, 2); }
-void SoundManager::playNotification() { if (isNotificationsEnabled()) playSequence(seq_notify, 3); }
-void SoundManager::playWarning() { playSequence(seq_warning, 3); }
-void SoundManager::playAlert() { playSequence(seq_alert, 5); }
-void SoundManager::playQBranch() { playSequence(seq_qbranch, 4); }
+void SoundManager::playBoot() { playSequence(seq_boot, sizeof(seq_boot) / sizeof(seq_boot[0])); }
+void SoundManager::playWake() { playSequence(seq_wake, sizeof(seq_wake) / sizeof(seq_wake[0])); }
+void SoundManager::playSleep() { playSequence(seq_sleep, sizeof(seq_sleep) / sizeof(seq_sleep[0])); }
+void SoundManager::playNotification() { if (isNotificationsEnabled()) playSequence(seq_notify, sizeof(seq_notify) / sizeof(seq_notify[0])); }
+void SoundManager::playWarning() { playSequence(seq_warning, sizeof(seq_warning) / sizeof(seq_warning[0])); }
+void SoundManager::playAlert() { playSequence(seq_alert, sizeof(seq_alert) / sizeof(seq_alert[0])); }
+void SoundManager::playQBranch() { playSequence(seq_qbranch, sizeof(seq_qbranch) / sizeof(seq_qbranch[0])); }
 
 void SoundManager::playMario() { playSequence(seq_mario, seq_mario_len); }
 void SoundManager::playChristmas() { playSequence(seq_xmas, seq_xmas_len); }
@@ -332,30 +407,30 @@ void SoundManager::playSynthNote(uint8_t note_idx) {
 void SoundManager::playNavMove() {
     if (!isButtonSoundsEnabled()) return;
     SoundStyle st = getStyle();
-    if (st == SoundStyle::MODERN) playSequence(seq_mod_move, 1);
-    else if (st == SoundStyle::TACTICAL) playSequence(seq_tac_move, 1);
-    else if (st == SoundStyle::RETRO) playSequence(seq_ret_move, 1);
+    if (st == SoundStyle::MODERN) playSequence(seq_mod_move, sizeof(seq_mod_move) / sizeof(seq_mod_move[0]));
+    else if (st == SoundStyle::TACTICAL) playSequence(seq_tac_move, sizeof(seq_tac_move) / sizeof(seq_tac_move[0]));
+    else if (st == SoundStyle::RETRO) playSequence(seq_ret_move, sizeof(seq_ret_move) / sizeof(seq_ret_move[0]));
 }
 
 void SoundManager::playNavSelect() {
     if (!isButtonSoundsEnabled()) return;
     SoundStyle st = getStyle();
-    if (st == SoundStyle::MODERN) playSequence(seq_mod_sel, 1);
-    else if (st == SoundStyle::TACTICAL) playSequence(seq_tac_sel, 1);
-    else if (st == SoundStyle::RETRO) playSequence(seq_ret_sel, 2);
+    if (st == SoundStyle::MODERN) playSequence(seq_mod_sel, sizeof(seq_mod_sel) / sizeof(seq_mod_sel[0]));
+    else if (st == SoundStyle::TACTICAL) playSequence(seq_tac_sel, sizeof(seq_tac_sel) / sizeof(seq_tac_sel[0]));
+    else if (st == SoundStyle::RETRO) playSequence(seq_ret_sel, sizeof(seq_ret_sel) / sizeof(seq_ret_sel[0]));
 }
 
 void SoundManager::playNavBack() {
     if (!isButtonSoundsEnabled()) return;
     SoundStyle st = getStyle();
-    if (st == SoundStyle::MODERN) playSequence(seq_mod_back, 1);
-    else if (st == SoundStyle::TACTICAL) playSequence(seq_tac_back, 1);
-    else if (st == SoundStyle::RETRO) playSequence(seq_ret_back, 2);
+    if (st == SoundStyle::MODERN) playSequence(seq_mod_back, sizeof(seq_mod_back) / sizeof(seq_mod_back[0]));
+    else if (st == SoundStyle::TACTICAL) playSequence(seq_tac_back, sizeof(seq_tac_back) / sizeof(seq_tac_back[0]));
+    else if (st == SoundStyle::RETRO) playSequence(seq_ret_back, sizeof(seq_ret_back) / sizeof(seq_ret_back[0]));
 }
 
 void SoundManager::playAppLaunch() {
     if (!isButtonSoundsEnabled()) return;
-    playSequence(seq_app_launch, 1);
+    playSequence(seq_app_launch, sizeof(seq_app_launch) / sizeof(seq_app_launch[0]));
 }
 
 void SoundManager::playMorse(const String& text) {
@@ -418,7 +493,7 @@ void SoundManager::playMorse(const String& text) {
 
         for (size_t j = 0; code[j] != '\0' && idx < 60; j++) {
             uint16_t dur = (code[j] == '.') ? dot : dash;
-            dynamic_sequence[idx++] = { 2700, dur };
+            dynamic_sequence[idx++] = { 988, dur };
             dynamic_sequence[idx++] = { 0, element_gap };
         }
         dynamic_sequence[idx++] = { 0, letter_gap };

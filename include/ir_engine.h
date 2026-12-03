@@ -100,6 +100,9 @@ public:
 
     void pulseLedDc(uint32_t duration_ms = 1500);
     bool runLoopbackTest(String& out_result);
+    // Diagnostics & Hardware Config
+    void ensureExtPower();
+    void releaseExtPower(bool keep_ext_power = false);
     int8_t runCalibration(uint32_t freq_hz = 38000);
     int8_t getCalibratedOffset() const { return calibrated_offset; }
     bool isPolarityInverted() const { return polarity_inverted; }
@@ -120,6 +123,7 @@ private:
     IRrecv irrecv;
     decode_results results;
     bool capturing;
+    bool ext_pwr_forced;
     bool api_rx_cached;
     IrButton api_rx_btn;
 
