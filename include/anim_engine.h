@@ -14,14 +14,28 @@
 #include <string.h>
 #endif
 
-#define ANIM_MAGIC          0x4D4E4151  // "QANM" in little-endian ('Q','A','N','M')
-#define ANIM_VERSION        1
-#define ANIM_WIDTH          128
-#define ANIM_HEIGHT         64
-#define ANIM_FRAME_BYTES    1024        // (128 * 64) / 8
+#define ANIM_MAGIC            0x4D4E4151  // "QANM" in little-endian ('Q','A','N','M')
+#define ANIM_COLOR_MAGIC      0x434E4151  // "QANC" in little-endian ('Q','A','N','C')
+#define ANIM_VERSION          1
+#define ANIM_VERSION_COLOR    2
+#define ANIM_WIDTH            128
+#define ANIM_HEIGHT           64
+#define ANIM_FRAME_BYTES      1024        // (128 * 64) / 8
 
-#define ANIM_FLAG_LOOP      0x0001
-#define ANIM_FLAG_INVERT    0x0002
+#define ANIM_IPS_WIDTH        240
+#define ANIM_IPS_HEIGHT       135
+#define ANIM_COLOR_HALF_W     120
+#define ANIM_COLOR_HALF_H     68
+#define ANIM_INDEXED4_PAL_BYTES 32        // 16 x uint16_t RGB565 palette entries
+
+#define ANIM_FLAG_LOOP        0x0001
+#define ANIM_FLAG_INVERT      0x0002
+
+enum AnimPixelFormat : uint8_t {
+    ANIM_FMT_1BIT     = 0,  // Legacy 128x64 monochrome XBM (1024 B/frame)
+    ANIM_FMT_RGB332   = 1,  // 8-bit RGB332 (w * h bytes/frame)
+    ANIM_FMT_INDEXED4 = 2   // 32-byte RGB565 palette + 4-bit packed pixels ((w * h + 1) / 2 bytes)
+};
 
 #pragma pack(push, 1)
 struct AnimHeader {
@@ -86,10 +100,19 @@ public:
     const AnimHeader& getHeader() const { return current_header; }
     const uint8_t* getFrameBuffer() const { return frame_buffer; }
     bool isBmpFormat() const { return is_bmp; }
+    bool isColorFormat() const { return is_color; }
+    AnimPixelFormat getPixelFormat() const { return pixel_format; }
+    const uint16_t* getColorFrameBuffer() const { return color_rgb565_buf; }
+    const uint8_t* getColorRawBuffer() const { return color_raw_buf; }
+    uint16_t getColorWidth() const { return color_w; }
+    uint16_t getColorHeight() const { return color_h; }
+    size_t getColorFrameStride() const { return color_frame_stride; }
+    static uint16_t rgb332ToRgb565(uint8_t c);
     const char* getLastError() const { return last_error_msg; }
 
 private:
     void setError(const char* err);
+    void freeColorBuffers();
     char last_error_msg[32];
     bool readFrameData(uint16_t frame_idx);
 #ifdef ARDUINO
@@ -119,6 +142,14 @@ private:
     uint8_t bmp_palette[1024];
 
     uint8_t frame_buffer[ANIM_FRAME_BYTES];
+
+    bool is_color;
+    AnimPixelFormat pixel_format;
+    uint16_t color_w;
+    uint16_t color_h;
+    size_t color_frame_stride;
+    uint8_t* color_raw_buf;
+    uint16_t* color_rgb565_buf;
 };
 
 extern AnimEngine animEngine;

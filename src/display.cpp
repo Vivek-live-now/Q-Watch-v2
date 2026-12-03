@@ -88,6 +88,29 @@ static void getIpsPaletteColors(int idx, uint16_t& out_fg, uint16_t& out_dim) {
     }
 }
 
+static void compositeOledOverlayOntoIps(const uint8_t* buf, uint16_t fg_native) {
+    if (!buf) return;
+    if (!s_lut_init) {
+        for (int dx = 0; dx < 240; dx++) {
+            s_x_lut[dx] = static_cast<uint8_t>((dx * 128) / 240);
+        }
+        s_lut_init = true;
+    }
+    uint16_t* dst = static_cast<uint16_t*>(s_ips_canvas.getBuffer());
+    for (int sy = 0; sy < 64; sy++) {
+        const uint8_t* page_ptr = buf + (sy >> 3) * 128;
+        const uint8_t bit_mask = static_cast<uint8_t>(1U << (sy & 7));
+        uint16_t* row0 = dst + (sy * 2) * 240;
+        uint16_t* row1 = row0 + 240;
+        for (int dx = 0; dx < 240; dx++) {
+            if (page_ptr[s_x_lut[dx]] & bit_mask) {
+                row0[dx] = fg_native;
+                row1[dx] = fg_native;
+            }
+        }
+    }
+}
+
 static void blitVirtualOledToIps() {
     const uint8_t* buf = oled.getBufferPtr();
     if (!buf) return;
@@ -107,10 +130,24 @@ static void blitVirtualOledToIps() {
     const uint16_t bg_col = s.invert_display ? theme_fg : TFT_BLACK;
 
     // Resolve native panel 16-bit representation directly from M5Canvas
+    const uint16_t saved_px0 = static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0];
     s_ips_canvas.drawPixel(0, 0, fg_col);
     const uint16_t fg_native = static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0];
     s_ips_canvas.drawPixel(0, 0, bg_col);
     const uint16_t bg_native = static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0];
+    static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0] = saved_px0;
+
+    if (displayManager.isDirectColorActive()) {
+        // Direct color IPS frame already pushed into s_ips_canvas; composite any lit HUD/toast pixels over it
+        if (ui.getState() == UIState::APP_ANIM_PLAYER && ui.isAnimHudVisible()) {
+            s_ips_canvas.fillRect(0, 0, 240, 26, TFT_BLACK);
+            s_ips_canvas.fillRect(0, 112, 240, 23, TFT_BLACK);
+        }
+        compositeOledOverlayOntoIps(buf, fg_native);
+        s_ips_canvas.pushSprite(0, 0);
+        displayManager.setDirectColorActive(false);
+        return;
+    }
 
     uint16_t* dst = static_cast<uint16_t*>(s_ips_canvas.getBuffer());
     for (int sy = 0; sy < 64; sy++) {
@@ -189,6 +226,174 @@ void DisplayManager::flushAsync() {
         gdmaManager.waitIdle();
     }
     oled.sendBuffer();
+#endif
+}
+
+void DisplayManager::blitRgb565Frame(const uint16_t* pixels_rgb565, int16_t w, int16_t h, bool push_now) {
+#if QWATCH_M5STICKS3
+    if (!pixels_rgb565 || w <= 0 || h <= 0) return;
+    s_ips_canvas.setSwapBytes(false);
+    if (w == 240 && h == 135) {
+        s_ips_canvas.pushImage(0, 0, 240, 135, pixels_rgb565);
+    } else if (w == 120 && h == 68) {
+        // Pixel-double 120x68 into full 240x135 RGB565 IPS canvas
+        for (int dy = 0; dy < 135; dy++) {
+            const uint16_t* src_row = pixels_rgb565 + (dy >> 1) * 120;
+            uint16_t line[240];
+            for (int dx = 0; dx < 240; dx++) {
+                line[dx] = src_row[dx >> 1];
+            }
+            s_ips_canvas.pushImage(0, dy, 240, 1, line);
+        }
+    } else {
+        s_ips_canvas.fillScreen(TFT_BLACK);
+        int16_t ox = (w < 240) ? (240 - w) / 2 : 0;
+        int16_t oy = (h < 135) ? (135 - h) / 2 : 0;
+        int16_t cw = (w > 240) ? 240 : w;
+        int16_t ch = (h > 135) ? 135 : h;
+        s_ips_canvas.pushImage(ox, oy, cw, ch, pixels_rgb565);
+    }
+
+    if (push_now) {
+        s_ips_canvas.pushSprite(0, 0);
+        direct_color_active = false;
+    } else {
+        direct_color_active = true;
+    }
+#else
+    (void)pixels_rgb565; (void)w; (void)h; (void)push_now;
+#endif
+}
+
+void DisplayManager::blitRgb332Frame(const uint8_t* pixels_rgb332, int16_t w, int16_t h, bool push_now) {
+#if QWATCH_M5STICKS3
+    if (!pixels_rgb332 || w <= 0 || h <= 0) return;
+    if (w == 240 && h == 135) {
+        s_ips_canvas.pushImage(0, 0, 240, 135, pixels_rgb332);
+    } else if (w == 120 && h == 68) {
+        for (int dy = 0; dy < 135; dy++) {
+            const uint8_t* src_row = pixels_rgb332 + (dy >> 1) * 120;
+            uint8_t line[240];
+            for (int dx = 0; dx < 240; dx++) {
+                line[dx] = src_row[dx >> 1];
+            }
+            s_ips_canvas.pushImage(0, dy, 240, 1, line);
+        }
+    } else {
+        s_ips_canvas.fillScreen(TFT_BLACK);
+        int16_t ox = (w < 240) ? (240 - w) / 2 : 0;
+        int16_t oy = (h < 135) ? (135 - h) / 2 : 0;
+        int16_t cw = (w > 240) ? 240 : w;
+        int16_t ch = (h > 135) ? 135 : h;
+        s_ips_canvas.pushImage(ox, oy, cw, ch, pixels_rgb332);
+    }
+
+    if (push_now) {
+        s_ips_canvas.pushSprite(0, 0);
+        direct_color_active = false;
+    } else {
+        direct_color_active = true;
+    }
+#else
+    (void)pixels_rgb332; (void)w; (void)h; (void)push_now;
+#endif
+}
+
+void DisplayManager::drawColorBootFrame(int frame_idx, int total_frames) {
+#if QWATCH_M5STICKS3
+    if (total_frames <= 0) total_frames = 24;
+    if (frame_idx < 0) frame_idx = 0;
+    if (frame_idx >= total_frames) frame_idx = total_frames - 1;
+
+    // Smooth RGB565 fade-in ramp (0.25 -> 1.0 across first 8 frames, fade subtle pulse at end)
+    float fade = (frame_idx < 8) ? (0.25f + 0.75f * ((float)frame_idx / 7.0f)) : 1.0f;
+    auto scale565 = [&](uint8_t r, uint8_t g, uint8_t b) -> uint16_t {
+        return M5.Display.color565(
+            static_cast<uint8_t>(r * fade),
+            static_cast<uint8_t>(g * fade),
+            static_cast<uint8_t>(b * fade)
+        );
+    };
+
+    uint16_t col_bg      = M5.Display.color565(4, 10, 18);
+    uint16_t col_scan    = M5.Display.color565(8, 18, 30);
+    uint16_t col_cyan    = scale565(0, 238, 255);
+    uint16_t col_dim     = scale565(0, 95, 115);
+    uint16_t col_emerald = scale565(0, 255, 136);
+    uint16_t col_amber   = scale565(255, 185, 0);
+    uint16_t col_white   = scale565(235, 245, 255);
+
+    s_ips_canvas.fillScreen(col_bg);
+    // Subtle CRT/HUD scanlines across 240x135
+    for (int y = 0; y < 135; y += 3) {
+        s_ips_canvas.drawFastHLine(0, y, 240, col_scan);
+    }
+
+    // Outer tactical frame + corner brackets
+    s_ips_canvas.drawRect(2, 2, 236, 131, col_dim);
+    s_ips_canvas.fillRect(2, 2, 14, 2, col_cyan);
+    s_ips_canvas.fillRect(2, 2, 2, 14, col_cyan);
+    s_ips_canvas.fillRect(224, 2, 14, 2, col_cyan);
+    s_ips_canvas.fillRect(236, 2, 2, 14, col_cyan);
+    s_ips_canvas.fillRect(2, 131, 14, 2, col_cyan);
+    s_ips_canvas.fillRect(2, 119, 2, 14, col_cyan);
+    s_ips_canvas.fillRect(224, 131, 14, 2, col_cyan);
+    s_ips_canvas.fillRect(236, 119, 2, 14, col_cyan);
+
+    // Sweeping Q-Branch Radar Reticle (left panel)
+    const int cx = 60;
+    const int cy = 67;
+    int r = (frame_idx < 8) ? (frame_idx * 5 + 4) : 42;
+    s_ips_canvas.drawCircle(cx, cy, r, col_cyan);
+    if (r > 12) s_ips_canvas.drawCircle(cx, cy, r / 2, col_dim);
+    s_ips_canvas.drawFastHLine(cx - r - 6, cy, 2 * r + 12, col_dim);
+    s_ips_canvas.drawFastVLine(cx, cy - r - 6, 2 * r + 12, col_dim);
+
+    if (frame_idx >= 3) {
+        float angle = (float)frame_idx * 0.45f;
+        int rx = cx + static_cast<int>(cosf(angle) * (float)r);
+        int ry = cy + static_cast<int>(sinf(angle) * (float)r);
+        s_ips_canvas.drawLine(cx, cy, rx, ry, col_emerald);
+        if (frame_idx > 9)  s_ips_canvas.fillCircle(cx + 16, cy - 14, 2, col_amber);
+        if (frame_idx > 14) s_ips_canvas.fillCircle(cx - 18, cy + 16, 2, col_emerald);
+    }
+
+    // Right-hand Q-Branch Title & Progress Telemetry
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    s_ips_canvas.setTextColor(col_white, col_bg);
+    s_ips_canvas.setTextSize(2);
+    s_ips_canvas.drawString("Q-WATCH", 116, 24);
+
+    s_ips_canvas.setTextSize(1);
+    s_ips_canvas.setTextColor(col_cyan, col_bg);
+    s_ips_canvas.drawString("007 MI6 TACTICAL OS v2", 116, 46);
+    s_ips_canvas.setTextColor(col_dim, col_bg);
+    s_ips_canvas.drawString("ESP32-S3 // ST7789 IPS", 116, 58);
+
+    // Progress Bar
+    s_ips_canvas.drawRect(116, 74, 108, 12, col_cyan);
+    int prog = ((frame_idx + 1) * 104) / total_frames;
+    if (prog > 104) prog = 104;
+    if (prog > 0) {
+        uint16_t bar_col = (frame_idx >= total_frames - 4) ? col_emerald : col_cyan;
+        s_ips_canvas.fillRect(118, 76, prog, 8, bar_col);
+    }
+
+    if (frame_idx < 8) {
+        s_ips_canvas.setTextColor(col_amber, col_bg);
+        s_ips_canvas.drawString("SYSTEM INIT...", 116, 96);
+    } else if (frame_idx < 16) {
+        s_ips_canvas.setTextColor(col_cyan, col_bg);
+        s_ips_canvas.drawString("SENSORS ONLINE", 116, 96);
+    } else {
+        s_ips_canvas.setTextColor(col_emerald, col_bg);
+        s_ips_canvas.drawString("SYSTEM READY", 116, 96);
+    }
+
+    s_ips_canvas.pushSprite(0, 0);
+    direct_color_active = false;
+#else
+    (void)frame_idx; (void)total_frames;
 #endif
 }
 

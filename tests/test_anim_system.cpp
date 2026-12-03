@@ -457,6 +457,259 @@ int main(int argc, char** argv) {
 
     printf("  PASS: Corrupt magic, bad dimensions, zero frames, and truncation rejected safely.\n");
 
+    // 6. Dual-Mode Native Color IPS Animations (QANC v2: RGB332 & 4-bit Indexed)
+    printf("[6/6] Testing QANC v2 color .anim decoding (RGB332 & INDEXED4)...\n");
+    assert(AnimEngine::rgb332ToRgb565(0x00) == 0x0000);
+    assert(AnimEngine::rgb332ToRgb565(0xFF) == 0xFFFF);
+    assert((AnimEngine::rgb332ToRgb565(0xE0) & 0xF800) == 0xF800);
+    assert((AnimEngine::rgb332ToRgb565(0x1C) & 0x07E0) == 0x07E0);
+    assert((AnimEngine::rgb332ToRgb565(0x03) & 0x001F) == 0x001F);
+
+    // 6a. RGB332 120x68 multi-frame (2 frames) + seek + invert
+    {
+        const char* rgb332_path = "tests/test_color_rgb332_120x68.anim";
+        const uint16_t w = 120, h = 68;
+        const size_t px_count = (size_t)w * h;
+        AnimHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.magic = ANIM_COLOR_MAGIC;
+        hdr.version = ANIM_VERSION_COLOR;
+        hdr.width = (uint8_t)w;
+        hdr.height = (uint8_t)h;
+        hdr.frame_count = 2;
+        hdr.frame_delay_ms = 40;
+        hdr.flags = ANIM_FLAG_LOOP;
+        hdr.reserved = ANIM_FMT_RGB332;
+
+        uint8_t* f0 = (uint8_t*)malloc(px_count);
+        uint8_t* f1 = (uint8_t*)malloc(px_count);
+        assert(f0 && f1);
+        memset(f0, 0xE0, px_count); // pure red
+        memset(f1, 0x1C, px_count); // pure green
+        f0[0] = 0xFF;
+        f1[px_count - 1] = 0x03;
+
+        FILE* fp = fopen(rgb332_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&hdr, sizeof(hdr), 1, fp) == 1);
+        assert(fwrite(f0, 1, px_count, fp) == px_count);
+        assert(fwrite(f1, 1, px_count, fp) == px_count);
+        fclose(fp);
+
+        AnimEngine eng;
+        assert(eng.open(rgb332_path));
+        assert(eng.isColorFormat());
+        assert(eng.getPixelFormat() == ANIM_FMT_RGB332);
+        assert(eng.getColorWidth() == 120);
+        assert(eng.getColorHeight() == 68);
+        assert(eng.getColorFrameStride() == px_count);
+        assert(eng.getTotalFrames() == 2);
+        assert(eng.getColorFrameBuffer() != NULL);
+        assert(eng.getColorRawBuffer() != NULL);
+        assert(eng.getColorFrameBuffer()[0] == 0xFFFF);
+        assert(eng.getColorFrameBuffer()[1] == AnimEngine::rgb332ToRgb565(0xE0));
+
+        assert(eng.seekFrame(1));
+        assert(eng.getCurrentFrame() == 1);
+        assert(eng.getColorFrameBuffer()[0] == AnimEngine::rgb332ToRgb565(0x1C));
+        assert(eng.getColorFrameBuffer()[px_count - 1] == AnimEngine::rgb332ToRgb565(0x03));
+        eng.close();
+        assert(!eng.isColorFormat());
+        assert(eng.getColorFrameBuffer() == NULL);
+
+        // With ANIM_FLAG_INVERT enabled, white (0xFFFF) becomes black (0x0000)
+        hdr.flags |= ANIM_FLAG_INVERT;
+        fp = fopen(rgb332_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&hdr, sizeof(hdr), 1, fp) == 1);
+        assert(fwrite(f0, 1, px_count, fp) == px_count);
+        assert(fwrite(f1, 1, px_count, fp) == px_count);
+        fclose(fp);
+
+        assert(eng.open(rgb332_path));
+        assert(eng.getColorFrameBuffer()[0] == 0x0000);
+        eng.close();
+
+        free(f0);
+        free(f1);
+        remove(rgb332_path);
+    }
+
+    // 6b. Native 240x135 RGB332 frame
+    {
+        const char* rgb332_hd_path = "tests/test_color_rgb332_240x135.anim";
+        const uint16_t w = 240, h = 135;
+        const size_t px_count = (size_t)w * h;
+        AnimHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.magic = ANIM_COLOR_MAGIC;
+        hdr.version = ANIM_VERSION_COLOR;
+        hdr.width = (uint8_t)w;
+        hdr.height = (uint8_t)h;
+        hdr.frame_count = 1;
+        hdr.frame_delay_ms = 33;
+        hdr.flags = 0;
+        hdr.reserved = ANIM_FMT_RGB332;
+
+        uint8_t* frame = (uint8_t*)malloc(px_count);
+        assert(frame != NULL);
+        for (size_t i = 0; i < px_count; ++i) {
+            frame[i] = (uint8_t)(i & 0xFF);
+        }
+
+        FILE* fp = fopen(rgb332_hd_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&hdr, sizeof(hdr), 1, fp) == 1);
+        assert(fwrite(frame, 1, px_count, fp) == px_count);
+        fclose(fp);
+
+        AnimEngine eng;
+        assert(eng.open(rgb332_hd_path));
+        assert(eng.isColorFormat());
+        assert(eng.getColorWidth() == 240);
+        assert(eng.getColorHeight() == 135);
+        assert(eng.getColorFrameStride() == 32400);
+        assert(eng.getColorFrameBuffer()[1234] == AnimEngine::rgb332ToRgb565(frame[1234]));
+        eng.close();
+
+        free(frame);
+        remove(rgb332_hd_path);
+    }
+
+    // 6c. 4-bit 16-color indexed palette frames (120x68 multi-frame + odd pixel count 239x135)
+    {
+        const char* idx4_path = "tests/test_color_idx4_120x68.anim";
+        const uint16_t w = 120, h = 68;
+        const size_t px_count = (size_t)w * h;
+        const size_t nibble_bytes = (px_count + 1) / 2;
+        const size_t stride = 32 + nibble_bytes;
+        AnimHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.magic = ANIM_COLOR_MAGIC;
+        hdr.version = ANIM_VERSION_COLOR;
+        hdr.width = (uint8_t)w;
+        hdr.height = (uint8_t)h;
+        hdr.frame_count = 2;
+        hdr.frame_delay_ms = 50;
+        hdr.flags = ANIM_FLAG_LOOP;
+        hdr.reserved = ANIM_FMT_INDEXED4;
+
+        uint8_t* f0 = (uint8_t*)calloc(1, stride);
+        uint8_t* f1 = (uint8_t*)calloc(1, stride);
+        assert(f0 && f1);
+
+        // Frame 0 palette: entry 0 = 0x1234, entry 1 = 0xABCD, entry 15 = 0xF800
+        uint16_t pal0[16] = { 0x1234, 0xABCD, 0x07E0, 0x001F };
+        pal0[15] = 0xF800;
+        memcpy(f0, pal0, 32);
+        // Byte 0 of nibbles: even pixel 0 -> idx 15 (0xF800), odd pixel 1 -> idx 1 (0xABCD)
+        f0[32] = 0xF1;
+        // Byte 1: even pixel 2 -> idx 2 (0x07E0), odd pixel 3 -> idx 3 (0x001F)
+        f0[33] = 0x23;
+
+        // Frame 1 palette: distinct colors
+        uint16_t pal1[16] = { 0xFFFF, 0x0000, 0x55AA };
+        memcpy(f1, pal1, 32);
+        f1[32] = 0x02; // even pixel 0 -> 0xFFFF, odd pixel 1 -> 0x55AA
+
+        FILE* fp = fopen(idx4_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&hdr, sizeof(hdr), 1, fp) == 1);
+        assert(fwrite(f0, 1, stride, fp) == stride);
+        assert(fwrite(f1, 1, stride, fp) == stride);
+        fclose(fp);
+
+        AnimEngine eng;
+        assert(eng.open(idx4_path));
+        assert(eng.isColorFormat());
+        assert(eng.getPixelFormat() == ANIM_FMT_INDEXED4);
+        assert(eng.getColorFrameStride() == stride);
+        assert(eng.getColorFrameBuffer()[0] == 0xF800);
+        assert(eng.getColorFrameBuffer()[1] == 0xABCD);
+        assert(eng.getColorFrameBuffer()[2] == 0x07E0);
+        assert(eng.getColorFrameBuffer()[3] == 0x001F);
+
+        assert(eng.seekFrame(1));
+        assert(eng.getColorFrameBuffer()[0] == 0xFFFF);
+        assert(eng.getColorFrameBuffer()[1] == 0x55AA);
+        eng.close();
+        free(f0);
+        free(f1);
+        remove(idx4_path);
+
+        // Odd pixel count (239x135 -> 32265 pixels -> 16133 packed nibble bytes)
+        const char* idx4_odd_path = "tests/test_color_idx4_239x135.anim";
+        const size_t odd_px = 239u * 135u;
+        const size_t odd_stride = 32 + (odd_px + 1) / 2;
+        hdr.width = 239;
+        hdr.height = 135;
+        hdr.frame_count = 1;
+        uint8_t* fodd = (uint8_t*)calloc(1, odd_stride);
+        assert(fodd != NULL);
+        uint16_t odd_pal[16] = { 0x0000, 0x07E0 };
+        memcpy(fodd, odd_pal, 32);
+        fodd[odd_stride - 1] = 0x10; // last even pixel (index odd_px - 1) -> idx 1 (0x07E0)
+        fp = fopen(idx4_odd_path, "wb");
+        assert(fp != NULL);
+        assert(fwrite(&hdr, sizeof(hdr), 1, fp) == 1);
+        assert(fwrite(fodd, 1, odd_stride, fp) == odd_stride);
+        fclose(fp);
+
+        assert(eng.open(idx4_odd_path));
+        assert(eng.getColorFrameStride() == odd_stride);
+        assert(eng.getColorFrameBuffer()[odd_px - 1] == 0x07E0);
+        eng.close();
+        free(fodd);
+        remove(idx4_odd_path);
+    }
+
+    // 6d. Fault injection on QANC v2 color headers & truncated payloads
+    {
+        const char* bad_color_path = "tests/test_color_bad.anim";
+        AnimEngine eng;
+        AnimHeader bad;
+        memset(&bad, 0, sizeof(bad));
+        bad.magic = ANIM_COLOR_MAGIC;
+        bad.version = ANIM_VERSION_COLOR;
+        bad.width = 120;
+        bad.height = 68;
+        bad.frame_count = 1;
+        bad.reserved = 99; // invalid pixel format
+        FILE* fp = fopen(bad_color_path, "wb");
+        assert(fp != NULL);
+        fwrite(&bad, sizeof(bad), 1, fp);
+        fclose(fp);
+        assert(!eng.open(bad_color_path));
+
+        // Oversized width (> 240)
+        bad.reserved = ANIM_FMT_RGB332;
+        bad.width = 241;
+        fp = fopen(bad_color_path, "wb");
+        fwrite(&bad, sizeof(bad), 1, fp);
+        fclose(fp);
+        assert(!eng.open(bad_color_path));
+
+        // Wrong version for color magic
+        bad.width = 120;
+        bad.version = 1;
+        fp = fopen(bad_color_path, "wb");
+        fwrite(&bad, sizeof(bad), 1, fp);
+        fclose(fp);
+        assert(!eng.open(bad_color_path));
+
+        // Truncated RGB332 frame payload
+        bad.version = ANIM_VERSION_COLOR;
+        fp = fopen(bad_color_path, "wb");
+        fwrite(&bad, sizeof(bad), 1, fp);
+        uint8_t partial[100] = {0};
+        fwrite(partial, 1, sizeof(partial), fp);
+        fclose(fp);
+        assert(!eng.open(bad_color_path));
+
+        remove(bad_color_path);
+    }
+    printf("  PASS: QANC v2 RGB332 & 4-bit indexed color decoding, seeking, and fault checks passed.\n");
+
     printf("\nALL ANIMATION ENGINE TESTS PASSED!\n");
     return 0;
 }

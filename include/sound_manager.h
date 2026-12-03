@@ -84,7 +84,7 @@ public:
 
 private:
     void startCurrentNote();
-    void applyPwmTone(uint16_t freq, uint8_t duty_pct);
+    void applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t duration_ms = 0);
 
     SoundNote dynamic_sequence[64];
     const SoundNote* current_sequence;

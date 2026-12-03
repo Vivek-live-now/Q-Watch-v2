@@ -1,6 +1,14 @@
 #include "poly_synth.h"
+#ifndef HOST_TEST
 #include "sound_manager.h"
+#include "hw_config.h"
 #include <Arduino.h>
+#if QWATCH_M5STICKS3
+#include <M5Unified.h>
+#endif
+#else
+extern uint32_t millis();
+#endif
 #include <string.h>
 
 PolySynth polySynth;
@@ -90,7 +98,8 @@ static const SongRow s_song_mission[16] = {
 };
 
 PolySynth::PolySynth()
-    : song_playing(false),
+    : pcm_ring_idx(0),
+      song_playing(false),
       current_song_id(0),
       song_step(0),
       last_step_ms(0),
@@ -115,6 +124,8 @@ PolySynth::PolySynth()
 
     memset(ch_buffers, 0, sizeof(ch_buffers));
     memset(last_mix_buf, 0, sizeof(last_mix_buf));
+    memset(pcm_ch_tmp, 32, sizeof(pcm_ch_tmp));
+    memset(pcm_ring, 128, sizeof(pcm_ring));
 }
 
 void PolySynth::begin() {
@@ -143,7 +154,13 @@ void PolySynth::stopAll() {
     for (size_t ch = 0; ch < NUM_CHANNELS; ch++) {
         noteOff(ch);
     }
+#ifndef HOST_TEST
+#if QWATCH_M5STICKS3
+    M5.Speaker.stop(POLY_SPK_CHANNEL);
+#else
     soundManager.setToneDuty(0, 0);
+#endif
+#endif
 }
 
 void PolySynth::setWaveType(uint8_t ch, WaveType wave) {
@@ -297,12 +314,12 @@ void PolySynth::updateSongSequence() {
     }
 }
 
-void PolySynth::generateChannelSamples(uint8_t ch, uint8_t* buf, size_t len) {
+void PolySynth::generateChannelSamples(uint8_t ch, uint8_t* buf, size_t len, bool i2s_centered) {
     if (!buf || len == 0 || ch >= NUM_CHANNELS) return;
     PolyVoice& v = voices[ch];
 
     if (!v.active || v.muted || v.volume == 0) {
-        memset(buf, 0, len);
+        memset(buf, i2s_centered ? 32 : 0, len);
         return;
     }
 
@@ -341,8 +358,17 @@ void PolySynth::generateChannelSamples(uint8_t ch, uint8_t* buf, size_t len) {
 
         v.phase += v.phase_inc;
 
-        // Scale by channel volume (0..15 mapped to 0..255 peak amplitude)
-        buf[i] = (uint8_t)(((uint16_t)sample * vol_scale) / 15);
+        if (i2s_centered) {
+            // Centered 0..63 per channel (silence = 32 -> 4-channel SIMD sum midpoint = 128 with zero clipping)
+            int32_t ac = (((int32_t)sample - 128) * (int32_t)vol_scale) / 60;
+            int32_t val = 32 + ac;
+            if (val < 0) val = 0;
+            else if (val > 63) val = 63;
+            buf[i] = (uint8_t)val;
+        } else {
+            // Scale by channel volume (0..15 mapped to 0..255 peak amplitude)
+            buf[i] = (uint8_t)(((uint16_t)sample * vol_scale) / 15);
+        }
     }
 }
 
@@ -353,7 +379,7 @@ void PolySynth::renderBuffer(uint8_t* out_mix, size_t len) {
 
     // Synthesize independent voices
     for (size_t ch = 0; ch < NUM_CHANNELS; ch++) {
-        generateChannelSamples(ch, ch_buffers[ch], chunk);
+        generateChannelSamples(ch, ch_buffers[ch], chunk, false);
     }
 
     // Mix across all 4 channels using SIMD saturated vector engine
@@ -363,7 +389,50 @@ void PolySynth::renderBuffer(uint8_t* out_mix, size_t len) {
     memcpy(last_mix_buf, out_mix, chunk);
 }
 
+void PolySynth::renderI2sMixedChunk(uint8_t* out_mix, size_t len) {
+    if (!out_mix || len == 0) return;
+    size_t chunk = len > PCM_FRAME_SIZE ? PCM_FRAME_SIZE : len;
+
+    for (size_t ch = 0; ch < NUM_CHANNELS; ch++) {
+        generateChannelSamples(ch, pcm_ch_tmp[ch], chunk, true);
+    }
+    simd_mix_audio_8bit(out_mix, pcm_ch_tmp[0], pcm_ch_tmp[1], pcm_ch_tmp[2], pcm_ch_tmp[3], chunk);
+
+    // Mirror leading 64 samples into last_mix_buf for OLED oscilloscope visualizer
+    size_t vis_len = chunk > BUFFER_SIZE ? BUFFER_SIZE : chunk;
+    memcpy(last_mix_buf, out_mix, vis_len);
+}
+
+void PolySynth::streamI2sAudio() {
+#if !defined(HOST_TEST) && QWATCH_M5STICKS3
+    if (!song_playing && !isAnyVoiceActive()) {
+        return;
+    }
+    if (!soundManager.isMasterSwitchOn() || soundManager.getVolumePct() == 0) {
+        M5.Speaker.stop(POLY_SPK_CHANNEL);
+        return;
+    }
+    if (soundManager.isPlaying()) {
+        return;
+    }
+
+    uint8_t spk_vol = static_cast<uint8_t>((soundManager.getVolumePct() * 255) / 100);
+    M5.Speaker.setVolume(spk_vol);
+
+    // Keep up to 2 buffers queued (playing + 1 next) across our 4-slot DMA ring to prevent buffer overwrite glitches
+    while (M5.Speaker.isPlaying(POLY_SPK_CHANNEL) <= 1) {
+        uint8_t* slot = pcm_ring[pcm_ring_idx];
+        renderI2sMixedChunk(slot, PCM_FRAME_SIZE);
+        if (!M5.Speaker.playRaw(slot, PCM_FRAME_SIZE, SAMPLE_RATE, false, 1, POLY_SPK_CHANNEL, false)) {
+            break;
+        }
+        pcm_ring_idx = (pcm_ring_idx + 1) % PCM_RING_COUNT;
+    }
+#endif
+}
+
 void PolySynth::driveBuzzerHardware() {
+#if !defined(HOST_TEST) && !QWATCH_M5STICKS3
     // 1. Never touch hardware if PolySynth is idle
     if (!song_playing && !isAnyVoiceActive()) {
         return;
@@ -425,15 +494,18 @@ void PolySynth::driveBuzzerHardware() {
     if (duty > 50) duty = 50;
 
     soundManager.setToneDuty(freq, duty);
+#endif
 }
 
 void PolySynth::loop() {
+#ifndef HOST_TEST
     if (!soundManager.isMasterSwitchOn()) {
         if (song_playing) stopSong();
         return;
     }
+#endif
 
-    // If PolySynth is idle, do not burn cycles or touch buzzer
+    // If PolySynth is idle, do not burn cycles or touch speaker/buzzer
     if (!song_playing && !isAnyVoiceActive()) {
         return;
     }
@@ -449,9 +521,12 @@ void PolySynth::loop() {
         }
     }
 
-    // Drive buzzer output
+#if !defined(HOST_TEST) && QWATCH_M5STICKS3
+    // Real 4-channel I2S PCM playback via M5.Speaker.playRaw() + SIMD mixer
+    streamI2sAudio();
+#else
+    // Drive buzzer output & update visualizer buffer
     driveBuzzerHardware();
-
-    // Periodically update audio buffer for visualizer
     renderBuffer(last_mix_buf, BUFFER_SIZE);
+#endif
 }

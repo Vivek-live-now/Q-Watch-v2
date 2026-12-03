@@ -22,7 +22,7 @@ public:
 
 class DisplayManager {
 public:
-    DisplayManager() : mag_history_idx(0), display_dimmed(false), gdma_enabled(true), transition_active(false), transition_type(SIMD_TRANSITION_NONE), transition_start_time(0), transition_duration_ms(120) {
+    DisplayManager() : mag_history_idx(0), display_dimmed(false), gdma_enabled(true), direct_color_active(false), transition_active(false), transition_type(SIMD_TRANSITION_NONE), transition_start_time(0), transition_duration_ms(120) {
         for(int i=0; i<64; i++) mag_history[i] = 0;
     }
 public:
@@ -49,6 +49,13 @@ public:
     void startTransition(simd_transition_t type, uint16_t duration_ms = 120);
     void captureTransitionSnapshot();
     bool isTransitionActive() const { return transition_active; }
+
+    // Direct 240x135 Color IPS Bypass (AnimEngine color frames & Q-Tunes album art)
+    void blitRgb565Frame(const uint16_t* pixels_rgb565, int16_t w = 240, int16_t h = 135, bool push_now = true);
+    void blitRgb332Frame(const uint8_t* pixels_rgb332, int16_t w = 240, int16_t h = 135, bool push_now = true);
+    void drawColorBootFrame(int frame_idx, int total_frames);
+    void setDirectColorActive(bool active) { direct_color_active = active; }
+    bool isDirectColorActive() const { return direct_color_active; }
 
 private:
     void drawAppHome();
@@ -176,6 +183,7 @@ private:
 
     bool display_dimmed;
     bool gdma_enabled;
+    bool direct_color_active;
     bool transition_active;
     simd_transition_t transition_type;
     uint32_t transition_start_time;

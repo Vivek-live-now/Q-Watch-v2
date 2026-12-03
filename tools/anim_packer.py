@@ -33,9 +33,18 @@ except ImportError:
 # ==============================================================================
 ANIM_MAGIC = 0x4D4E4151  # "QANM"
 ANIM_VERSION = 1
+ANIM_COLOR_MAGIC = 0x434E4151  # "QANC"
+ANIM_VERSION_COLOR = 2
+ANIM_FMT_1BIT = 0
+ANIM_FMT_RGB332 = 1
+ANIM_FMT_INDEXED4 = 2
 ANIM_WIDTH = 128
 ANIM_HEIGHT = 64
 ANIM_FRAME_BYTES = 1024  # (128 * 64) // 8
+ANIM_COLOR_W_DOUBLE = 120
+ANIM_COLOR_H_DOUBLE = 68
+ANIM_COLOR_W_NATIVE = 240
+ANIM_COLOR_H_NATIVE = 135
 
 ANIM_FLAG_LOOP = 0x0001
 ANIM_FLAG_INVERT = 0x0002
@@ -491,32 +500,144 @@ def dither_to_xbm(rgb_grid, dither_method='atkinson', threshold=128, invert=Fals
 # ==============================================================================
 # .anim File Packing and Inspection
 # ==============================================================================
-def create_anim_header(frame_count, delay_ms=50, loop=True, invert=False):
+def rgb_to_rgb332(r, g, b):
+    return (int(r) & 0xE0) | ((int(g) >> 3) & 0x1C) | (int(b) >> 6)
+
+def rgb_to_rgb565(r, g, b):
+    return ((int(r) >> 3) << 11) | ((int(g) >> 2) << 5) | (int(b) >> 3)
+
+def encode_rgb332_frame(grid):
+    """Encodes an HxW RGB grid into packed 8-bit RGB332 bytes."""
+    buf = bytearray()
+    for row in grid:
+        for r, g, b in row:
+            buf.append(rgb_to_rgb332(r, g, b))
+    return bytes(buf)
+
+def _median_cut_16(pixels):
+    """Pure-Python 16-color median-cut palette builder."""
+    buckets = [list(pixels)]
+    while len(buckets) < 16:
+        # Pick the bucket with largest color channel range (>1 pixel)
+        best_idx = -1
+        best_range = 0
+        best_ch = 0
+        for idx, bkt in enumerate(buckets):
+            if len(bkt) <= 1:
+                continue
+            for ch in range(3):
+                vals = [p[ch] for p in bkt]
+                span = max(vals) - min(vals)
+                if span > best_range:
+                    best_range = span
+                    best_idx = idx
+                    best_ch = ch
+        if best_idx < 0 or best_range == 0:
+            break
+        bkt = sorted(buckets.pop(best_idx), key=lambda p: p[best_ch])
+        mid = len(bkt) // 2
+        buckets.append(bkt[:mid])
+        buckets.append(bkt[mid:])
+
+    palette = []
+    for bkt in buckets:
+        n = len(bkt)
+        if n == 0:
+            palette.append((0, 0, 0))
+        else:
+            palette.append((
+                sum(p[0] for p in bkt) // n,
+                sum(p[1] for p in bkt) // n,
+                sum(p[2] for p in bkt) // n,
+            ))
+    while len(palette) < 16:
+        palette.append((0, 0, 0))
+    return palette[:16]
+
+def encode_indexed4_frame(grid):
+    """Encodes an HxW RGB grid into 32-byte RGB565 palette + 4-bit packed nibbles."""
+    flat = [(int(r), int(g), int(b)) for row in grid for r, g, b in row]
+    if HAS_PILLOW and len(flat) > 0:
+        h = len(grid)
+        w = len(grid[0]) if h > 0 else 0
+        im = PILImage.new('RGB', (w, h))
+        im.putdata(flat)
+        q = im.quantize(colors=16, method=PILImage.Quantize.MEDIANCUT)
+        raw_pal = q.getpalette()[:48]
+        palette = [(raw_pal[i], raw_pal[i + 1], raw_pal[i + 2]) for i in range(0, min(len(raw_pal), 48), 3)]
+        while len(palette) < 16:
+            palette.append((0, 0, 0))
+        indices = list(q.getdata())
+    else:
+        palette = _median_cut_16(flat)
+        cache = {}
+        indices = []
+        for pix in flat:
+            idx = cache.get(pix)
+            if idx is None:
+                best_i = 0
+                best_d = 1 << 30
+                pr, pg, pb = pix
+                for i, (cr, cg, cb) in enumerate(palette):
+                    d = (pr - cr) * (pr - cr) + (pg - cg) * (pg - cg) + (pb - cb) * (pb - cb)
+                    if d < best_d:
+                        best_d = d
+                        best_i = i
+                idx = best_i
+                cache[pix] = idx
+            indices.append(idx)
+
+    pal_bytes = bytearray()
+    for r, g, b in palette[:16]:
+        pal_bytes.extend(struct.pack('<H', rgb_to_rgb565(r, g, b)))
+
+    n_pix = len(indices)
+    packed = bytearray((n_pix + 1) // 2)
+    for i in range(0, n_pix, 2):
+        even_idx = indices[i] & 0x0F
+        odd_idx = (indices[i + 1] & 0x0F) if (i + 1 < n_pix) else 0
+        packed[i >> 1] = (even_idx << 4) | odd_idx
+
+    return bytes(pal_bytes) + bytes(packed)
+
+def create_anim_header(frame_count, delay_ms=50, loop=True, invert=False,
+                       magic=ANIM_MAGIC, version=ANIM_VERSION,
+                       width=ANIM_WIDTH, height=ANIM_HEIGHT, pixel_format=ANIM_FMT_1BIT):
     flags = 0
     if loop:
         flags |= ANIM_FLAG_LOOP
     if invert:
         flags |= ANIM_FLAG_INVERT
     return struct.pack('<IHBBHHHH',
-        ANIM_MAGIC,
-        ANIM_VERSION,
-        ANIM_WIDTH,
-        ANIM_HEIGHT,
+        magic,
+        version,
+        width,
+        height,
         frame_count,
         delay_ms,
         flags,
-        0
+        pixel_format
     )
 
-def pack_anim(output_path, frames_xbm, delay_ms=50, loop=True, invert=False):
+def pack_anim(output_path, frames_data, delay_ms=50, loop=True, invert=False,
+              color_mode='1bit', width=ANIM_WIDTH, height=ANIM_HEIGHT):
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    hdr = create_anim_header(len(frames_xbm), delay_ms, loop, invert)
+    if color_mode == 'rgb332':
+        hdr = create_anim_header(len(frames_data), delay_ms, loop, invert,
+                                 magic=ANIM_COLOR_MAGIC, version=ANIM_VERSION_COLOR,
+                                 width=width, height=height, pixel_format=ANIM_FMT_RGB332)
+    elif color_mode == 'indexed4':
+        hdr = create_anim_header(len(frames_data), delay_ms, loop, invert,
+                                 magic=ANIM_COLOR_MAGIC, version=ANIM_VERSION_COLOR,
+                                 width=width, height=height, pixel_format=ANIM_FMT_INDEXED4)
+    else:
+        hdr = create_anim_header(len(frames_data), delay_ms, loop, invert)
     with open(output_path, 'wb') as f:
         f.write(hdr)
-        for frame in frames_xbm:
+        for frame in frames_data:
             f.write(frame)
     file_sz = os.path.getsize(output_path)
-    print(f"[OK] Packed {len(frames_xbm)} frames to {output_path} ({file_sz} bytes, {delay_ms} ms/frame)")
+    print(f"[OK] Packed {len(frames_data)} {color_mode} frames ({width}x{height}) to {output_path} ({file_sz} bytes, {delay_ms} ms/frame)")
 
 def inspect_anim(filepath):
     if not os.path.exists(filepath):
@@ -530,26 +651,39 @@ def inspect_anim(filepath):
             print(f"Error: File '{filepath}' is smaller than AnimHeader (16 bytes).")
             return False
 
-        magic, ver, w, h, frames, delay, flags, _ = struct.unpack('<IHBBHHHH', hdr_data)
-        if magic != ANIM_MAGIC:
-            print(f"Error: Invalid magic 0x{magic:08X} (expected 0x{ANIM_MAGIC:08X} 'QANM').")
+        magic, ver, w, h, frames, delay, flags, fmt = struct.unpack('<IHBBHHHH', hdr_data)
+        if magic not in (ANIM_MAGIC, ANIM_COLOR_MAGIC):
+            print(f"Error: Invalid magic 0x{magic:08X} (expected 0x{ANIM_MAGIC:08X} 'QANM' or 0x{ANIM_COLOR_MAGIC:08X} 'QANC').")
             return False
 
         loop = bool(flags & ANIM_FLAG_LOOP)
         invert = bool(flags & ANIM_FLAG_INVERT)
         fps = (1000.0 / delay) if delay > 0 else 0.0
-        expected_size = 16 + (frames * ANIM_FRAME_BYTES)
+        if magic == ANIM_MAGIC:
+            fmt_label = "1-bit 128x64 (QANM v1)"
+            frame_stride = ANIM_FRAME_BYTES
+        elif fmt == ANIM_FMT_RGB332:
+            fmt_label = "RGB332 (QANC v2)"
+            frame_stride = w * h
+        elif fmt == ANIM_FMT_INDEXED4:
+            fmt_label = "Indexed 4-bit 16-color (QANC v2)"
+            frame_stride = 32 + ((w * h + 1) // 2)
+        else:
+            fmt_label = f"Unknown Color Format ({fmt})"
+            frame_stride = 0
+        expected_size = 16 + (frames * frame_stride)
 
         print("=== Q-Watch Animation Info ===")
         print(f"  File:        {filepath}")
         print(f"  File Size:   {file_size} bytes")
+        print(f"  Format:      {fmt_label}")
         print(f"  Version:     {ver}")
         print(f"  Dimensions:  {w}x{h} px")
         print(f"  Frames:      {frames}")
         print(f"  Delay:       {delay} ms (~{fps:.1f} FPS)")
         print(f"  Loop:        {'YES' if loop else 'NO'}")
         print(f"  Inverted:    {'YES' if invert else 'NO'}")
-        print(f"  Integrity:   {'VALID' if file_size == expected_size else f'CORRUPT (Expected {expected_size} bytes)'}")
+        print(f"  Integrity:   {'VALID' if file_size == expected_size and frame_stride > 0 else f'CORRUPT (Expected {expected_size} bytes)'}")
         return True
 
 # ==============================================================================
@@ -866,12 +1000,26 @@ def generate_lockon_frames(total_frames=20):
 # ==============================================================================
 # Frame Extraction & Input Conversion Pipeline
 # ==============================================================================
+def _encode_resized_frame(grid, color_mode, dither, threshold, invert):
+    if color_mode == 'rgb332':
+        return encode_rgb332_frame(grid)
+    if color_mode == 'indexed4':
+        return encode_indexed4_frame(grid)
+    return dither_to_xbm(grid, dither_method=dither, threshold=threshold, invert=invert)
+
 def convert_input_to_anim(input_path, output_path, dither='atkinson', threshold=128,
                           mode='fit', delay_ms=None, fps=None, invert=False, loop=True,
-                          step=1, max_frames=None):
-    """Converts a GIF, BMP, or image sequence to a .anim file."""
-    frames_xbm = []
+                          step=1, max_frames=None, color_mode='1bit', color_res='120x68'):
+    """Converts a GIF, BMP, or image sequence to a 1-bit or native IPS color .anim file."""
+    frames_data = []
     detected_delays = []
+
+    if color_mode == '1bit':
+        target_w, target_h = ANIM_WIDTH, ANIM_HEIGHT
+    elif color_res == '240x135':
+        target_w, target_h = ANIM_COLOR_W_NATIVE, ANIM_COLOR_H_NATIVE
+    else:
+        target_w, target_h = ANIM_COLOR_W_DOUBLE, ANIM_COLOR_H_DOUBLE
 
     # 1. Handle Animated GIF
     if input_path.lower().endswith('.gif'):
@@ -888,18 +1036,16 @@ def convert_input_to_anim(input_path, output_path, dither='atkinson', threshold=
             if idx % step != 0:
                 continue
             detected_delays.append(frame_delay * step)
-            grid = resize_canvas(canvas, w, h, 128, 64, mode=mode)
-            xbm = dither_to_xbm(grid, dither_method=dither, threshold=threshold, invert=invert)
-            frames_xbm.append(xbm)
-            if max_frames and len(frames_xbm) >= max_frames:
+            grid = resize_canvas(canvas, w, h, target_w, target_h, mode=mode)
+            frames_data.append(_encode_resized_frame(grid, color_mode, dither, threshold, invert))
+            if max_frames and len(frames_data) >= max_frames:
                 break
 
     # 2. Handle Single BMP
     elif input_path.lower().endswith('.bmp'):
         w, h, grid = parse_bmp(input_path)
-        resized = resize_canvas(grid, w, h, 128, 64, mode=mode)
-        xbm = dither_to_xbm(resized, dither_method=dither, threshold=threshold, invert=invert)
-        frames_xbm.append(xbm)
+        resized = resize_canvas(grid, w, h, target_w, target_h, mode=mode)
+        frames_data.append(_encode_resized_frame(resized, color_mode, dither, threshold, invert))
         detected_delays.append(1000)
 
     # 3. Handle Other Formats via Pillow if available
@@ -914,12 +1060,11 @@ def convert_input_to_anim(input_path, output_path, dither='atkinson', threshold=
             w, h = frame_rgb.size
             pixels = list(frame_rgb.getdata())
             grid = [pixels[r * w : (r + 1) * w] for r in range(h)]
-            resized = resize_canvas(grid, w, h, 128, 64, mode=mode)
-            xbm = dither_to_xbm(resized, dither_method=dither, threshold=threshold, invert=invert)
-            frames_xbm.append(xbm)
+            resized = resize_canvas(grid, w, h, target_w, target_h, mode=mode)
+            frames_data.append(_encode_resized_frame(resized, color_mode, dither, threshold, invert))
             d = img.info.get('duration', 50)
             detected_delays.append(d * step)
-            if max_frames and len(frames_xbm) >= max_frames:
+            if max_frames and len(frames_data) >= max_frames:
                 break
     else:
         raise ValueError(f"Unsupported format or Pillow required for '{input_path}'. Install Pillow: pip install pillow")
@@ -935,7 +1080,8 @@ def convert_input_to_anim(input_path, output_path, dither='atkinson', threshold=
         if final_delay < 15:
             final_delay = 50
 
-    pack_anim(output_path, frames_xbm, delay_ms=final_delay, loop=loop, invert=invert)
+    pack_anim(output_path, frames_data, delay_ms=final_delay, loop=loop, invert=invert,
+              color_mode=color_mode, width=target_w, height=target_h)
 
 def extract_anim_frames(anim_path, out_dir, fmt='bmp'):
     """Extracts all frames of a .anim file into .bmp or .xbm files."""
@@ -1005,6 +1151,10 @@ def main():
     p_conv.add_argument("--no-loop", action="store_true", help="Disable loop flag")
     p_conv.add_argument("--step", type=int, default=1, help="Frame decimation step (e.g. 2 for half-rate)")
     p_conv.add_argument("--max-frames", type=int, default=None, help="Maximum number of frames to convert")
+    p_conv.add_argument("--color-mode", choices=['1bit', 'rgb332', 'indexed4'], default='1bit',
+                        help="Output encoding format: legacy 1-bit QANM or native IPS color QANC (default: 1bit)")
+    p_conv.add_argument("--color-res", choices=['120x68', '240x135'], default='120x68',
+                        help="Target resolution when --color-mode is rgb332 or indexed4 (default: 120x68)")
 
     # Generate Procedural
     p_gen = subparsers.add_parser("generate", help="Generate procedural tactical animation")
@@ -1045,7 +1195,8 @@ def main():
         convert_input_to_anim(
             args.input, args.output, dither=args.dither, threshold=args.threshold,
             mode=args.mode, delay_ms=args.delay, fps=args.fps, invert=args.invert,
-            loop=not args.no_loop, step=args.step, max_frames=args.max_frames
+            loop=not args.no_loop, step=args.step, max_frames=args.max_frames,
+            color_mode=args.color_mode, color_res=args.color_res
         )
 
     elif args.command == "generate":

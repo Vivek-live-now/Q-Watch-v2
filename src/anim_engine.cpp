@@ -9,6 +9,9 @@
 #include "sound_manager.h"
 #include "hw_config.h"
 #include "simd_accel.h"
+#if QWATCH_M5STICKS3
+#include <M5Unified.h>
+#endif
 #else
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +55,14 @@ AnimEngine::AnimEngine() :
     bmp_bpp(1),
     bmp_width(ANIM_WIDTH),
     bmp_height(ANIM_HEIGHT),
-    bmp_palette_invert(false)
+    bmp_palette_invert(false),
+    is_color(false),
+    pixel_format(ANIM_FMT_1BIT),
+    color_w(0),
+    color_h(0),
+    color_frame_stride(0),
+    color_raw_buf(nullptr),
+    color_rgb565_buf(nullptr)
 {
     memset(&current_header, 0, sizeof(current_header));
     memset(current_filepath, 0, sizeof(current_filepath));
@@ -86,6 +96,27 @@ bool AnimEngine::begin() {
     return true;
 }
 
+void AnimEngine::freeColorBuffers() {
+    if (color_raw_buf) {
+        free(color_raw_buf);
+        color_raw_buf = nullptr;
+    }
+    if (color_rgb565_buf) {
+        free(color_rgb565_buf);
+        color_rgb565_buf = nullptr;
+    }
+}
+
+uint16_t AnimEngine::rgb332ToRgb565(uint8_t c) {
+    uint8_t r3 = (c >> 5) & 0x07;
+    uint8_t g3 = (c >> 2) & 0x07;
+    uint8_t b2 = c & 0x03;
+    uint8_t r5 = static_cast<uint8_t>((r3 << 2) | (r3 >> 1));
+    uint8_t g6 = static_cast<uint8_t>((g3 << 3) | g3);
+    uint8_t b5 = static_cast<uint8_t>((b2 << 3) | (b2 << 1) | (b2 >> 1));
+    return static_cast<uint16_t>(((uint16_t)r5 << 11) | ((uint16_t)g6 << 5) | (uint16_t)b5);
+}
+
 void AnimEngine::close() {
 #ifdef ARDUINO
     if (anim_file) {
@@ -97,8 +128,14 @@ void AnimEngine::close() {
         anim_file = NULL;
     }
 #endif
+    freeColorBuffers();
     is_open = false;
     is_bmp = false;
+    is_color = false;
+    pixel_format = ANIM_FMT_1BIT;
+    color_w = 0;
+    color_h = 0;
+    color_frame_stride = 0;
     is_playing = false;
     is_paused = false;
     current_frame_idx = 0;
@@ -327,25 +364,75 @@ bool AnimEngine::open(const char* filepath) {
         }
 #endif
 
-        if (current_header.magic != ANIM_MAGIC) {
+        if (current_header.magic != ANIM_MAGIC && current_header.magic != ANIM_COLOR_MAGIC) {
             setError("INVALID ANIM MAGIC");
             close();
             return false;
         }
-        if (current_header.version != ANIM_VERSION) {
+
+        bool is_legacy_v1 = (current_header.magic == ANIM_MAGIC && current_header.version == ANIM_VERSION);
+        bool is_color_v2 = (current_header.magic == ANIM_COLOR_MAGIC &&
+                            (current_header.version == ANIM_VERSION || current_header.version == ANIM_VERSION_COLOR)) ||
+                           (current_header.magic == ANIM_MAGIC && current_header.version == ANIM_VERSION_COLOR);
+
+        if (!is_legacy_v1 && !is_color_v2) {
             setError("INVALID ANIM VERSION");
             close();
             return false;
         }
-        if (current_header.width != ANIM_WIDTH || current_header.height != ANIM_HEIGHT) {
-            setError("INVALID ANIM DIMENSIONS");
-            close();
-            return false;
-        }
+
         if (current_header.frame_count == 0) {
             setError("ZERO ANIM FRAMES");
             close();
             return false;
+        }
+
+        if (is_legacy_v1) {
+            if (current_header.width != ANIM_WIDTH || current_header.height != ANIM_HEIGHT) {
+                setError("INVALID ANIM DIMENSIONS");
+                close();
+                return false;
+            }
+            is_color = false;
+            pixel_format = ANIM_FMT_1BIT;
+            color_w = 0;
+            color_h = 0;
+            color_frame_stride = 0;
+        } else {
+            if (current_header.width == 0 || current_header.width > ANIM_IPS_WIDTH ||
+                current_header.height == 0 || current_header.height > ANIM_IPS_HEIGHT) {
+                setError("INVALID ANIM DIMENSIONS");
+                close();
+                return false;
+            }
+            if (current_header.reserved != ANIM_FMT_RGB332 && current_header.reserved != ANIM_FMT_INDEXED4) {
+                setError("UNSUPPORTED COLOR FORMAT");
+                close();
+                return false;
+            }
+            pixel_format = static_cast<AnimPixelFormat>(current_header.reserved);
+            color_w = current_header.width;
+            color_h = current_header.height;
+            size_t pixel_count = (size_t)color_w * (size_t)color_h;
+            color_frame_stride = (pixel_format == ANIM_FMT_RGB332)
+                                     ? pixel_count
+                                     : (ANIM_INDEXED4_PAL_BYTES + (pixel_count + 1) / 2);
+
+#if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
+            color_raw_buf = static_cast<uint8_t*>(ps_malloc(color_frame_stride));
+            if (!color_raw_buf) color_raw_buf = static_cast<uint8_t*>(malloc(color_frame_stride));
+            color_rgb565_buf = static_cast<uint16_t*>(ps_malloc(pixel_count * sizeof(uint16_t)));
+            if (!color_rgb565_buf) color_rgb565_buf = static_cast<uint16_t*>(malloc(pixel_count * sizeof(uint16_t)));
+#else
+            color_raw_buf = static_cast<uint8_t*>(malloc(color_frame_stride));
+            color_rgb565_buf = static_cast<uint16_t*>(malloc(pixel_count * sizeof(uint16_t)));
+#endif
+            if (!color_raw_buf || !color_rgb565_buf) {
+                setError("OUT OF MEMORY");
+                close();
+                return false;
+            }
+            is_color = true;
         }
 
         is_bmp = false;
@@ -479,6 +566,44 @@ bool AnimEngine::readFrameData(uint16_t frame_idx) {
         return true;
     }
 
+    if (is_color) {
+        if (!color_raw_buf || !color_rgb565_buf || color_frame_stride == 0) return false;
+        size_t offset = sizeof(AnimHeader) + (size_t)frame_idx * color_frame_stride;
+#ifdef ARDUINO
+        if (!anim_file.seek(offset)) return false;
+        size_t bytes_read = anim_file.read(color_raw_buf, color_frame_stride);
+#else
+        if (fseek(anim_file, offset, SEEK_SET) != 0) return false;
+        size_t bytes_read = fread(color_raw_buf, 1, color_frame_stride, anim_file);
+#endif
+        if (bytes_read != color_frame_stride) return false;
+
+        size_t pixel_count = (size_t)color_w * (size_t)color_h;
+        if (pixel_format == ANIM_FMT_RGB332) {
+            for (size_t i = 0; i < pixel_count; i++) {
+                color_rgb565_buf[i] = rgb332ToRgb565(color_raw_buf[i]);
+            }
+        } else if (pixel_format == ANIM_FMT_INDEXED4) {
+            uint16_t palette[16];
+            for (int p = 0; p < 16; p++) {
+                palette[p] = static_cast<uint16_t>(color_raw_buf[p * 2]) |
+                             (static_cast<uint16_t>(color_raw_buf[p * 2 + 1]) << 8);
+            }
+            const uint8_t* packed = color_raw_buf + ANIM_INDEXED4_PAL_BYTES;
+            for (size_t i = 0; i < pixel_count; i++) {
+                uint8_t b = packed[i >> 1];
+                uint8_t idx = ((i & 1U) == 0U) ? (b >> 4) : (b & 0x0F);
+                color_rgb565_buf[i] = palette[idx];
+            }
+        }
+        if (current_header.flags & ANIM_FLAG_INVERT) {
+            for (size_t i = 0; i < pixel_count; i++) {
+                color_rgb565_buf[i] ^= 0xFFFF;
+            }
+        }
+        return true;
+    }
+
     size_t offset = sizeof(AnimHeader) + (size_t)frame_idx * ANIM_FRAME_BYTES;
 #ifdef ARDUINO
     if (!anim_file.seek(offset)) return false;
@@ -602,6 +727,17 @@ bool AnimEngine::update() {
 
 void AnimEngine::drawFrame(int16_t x, int16_t y) {
 #ifdef ARDUINO
+    if (is_color && color_rgb565_buf) {
+#if QWATCH_M5STICKS3
+        if (pixel_format == ANIM_FMT_RGB332 && color_raw_buf && !(current_header.flags & ANIM_FLAG_INVERT)) {
+            displayManager.blitRgb332Frame(color_raw_buf, color_w, color_h, false);
+        } else {
+            displayManager.blitRgb565Frame(color_rgb565_buf, color_w, color_h, false);
+        }
+        return;
+#endif
+    }
+
     oled.setDrawColor(1);
     oled.drawXBMP(x, y, ANIM_WIDTH, ANIM_HEIGHT, frame_buffer);
 
@@ -619,19 +755,44 @@ void AnimEngine::drawFrame(int16_t x, int16_t y) {
 #endif
 }
 
+#ifdef ARDUINO
+static bool pollBootAnimationSkip() {
+#if QWATCH_M5STICKS3
+    M5.update();
+    btnManager.loop();
+    if (btnManager.isPressed(BTN_ID_UP) || btnManager.isPressed(BTN_ID_OK) ||
+        btnManager.isPressed(BTN_ID_DN) || btnManager.isPressed(BTN_ID_CANCEL) ||
+        digitalRead(M5_BTN_A_PIN) == LOW || digitalRead(M5_BTN_B_PIN) == LOW) {
+        soundManager.stop();
+        btnManager.absorbHeldButtons();
+        btnManager.flushEvents();
+        return true;
+    }
+#else
+    btnManager.loop();
+    if (btnManager.isPressed(BTN_ID_UP) || btnManager.isPressed(BTN_ID_OK) ||
+        btnManager.isPressed(BTN_ID_DN) || btnManager.isPressed(BTN_ID_CANCEL)) {
+        soundManager.stop();
+        return true;
+    }
+#endif
+    return false;
+}
+#endif
+
 void AnimEngine::playDefaultBootAnimation() {
 #ifdef ARDUINO
     const int total_frames = 24;
     const uint32_t frame_delay = 50; // ~1.2s total
 
     for (int t = 0; t < total_frames; t++) {
-        // Instant button skip check
-        if (btnManager.isPressed(BTN_ID_UP) || btnManager.isPressed(BTN_ID_OK) ||
-            btnManager.isPressed(BTN_ID_DN) || btnManager.isPressed(BTN_ID_CANCEL)) {
-            soundManager.stop();
+        if (pollBootAnimationSkip()) {
             break;
         }
 
+#if QWATCH_M5STICKS3
+        displayManager.drawColorBootFrame(t, total_frames);
+#else
         oled.clearBuffer();
         oled.setDrawColor(1);
 
@@ -689,6 +850,7 @@ void AnimEngine::playDefaultBootAnimation() {
         }
 
         oled.sendBuffer();
+#endif
         soundManager.loop();
         delay(frame_delay);
     }
@@ -706,9 +868,7 @@ bool AnimEngine::playBootAnimation() {
             if (delay_ms < 15) delay_ms = 50;
 
             for (uint16_t f = 0; f < current_header.frame_count; f++) {
-                if (btnManager.isPressed(BTN_ID_UP) || btnManager.isPressed(BTN_ID_OK) ||
-                    btnManager.isPressed(BTN_ID_DN) || btnManager.isPressed(BTN_ID_CANCEL)) {
-                    soundManager.stop();
+                if (pollBootAnimationSkip()) {
                     break;
                 }
 
@@ -736,9 +896,7 @@ bool AnimEngine::playBootAnimation() {
 
             uint32_t start = millis();
             while (millis() - start < 1500) {
-                if (btnManager.isPressed(BTN_ID_UP) || btnManager.isPressed(BTN_ID_OK) ||
-                    btnManager.isPressed(BTN_ID_DN) || btnManager.isPressed(BTN_ID_CANCEL)) {
-                    soundManager.stop();
+                if (pollBootAnimationSkip()) {
                     break;
                 }
                 soundManager.loop();

@@ -586,73 +586,27 @@ void MochiPet::triggerSound(MochiSound sound) {
     if (is_muted) return;
 
 #ifdef ARDUINO
+    static const SoundNote seq_happy_chirp[]  = { {523, 60}, {0, 20}, {659, 70}, {0, 20}, {784, 90} };
+    static const SoundNote seq_love_chime[]   = { {659, 80}, {0, 15}, {880, 120} };
+    static const SoundNote seq_giggle[]       = { {880, 40}, {0, 15}, {988, 40}, {0, 15}, {1046, 50} };
+    static const SoundNote seq_wakeup[]       = { {440, 80}, {0, 20}, {880, 100} };
+    static const SoundNote seq_dizzy[]        = { {784, 50}, {0, 15}, {659, 50}, {0, 15}, {523, 70} };
+    static const SoundNote seq_driving_rev[]  = { {294, 90}, {0, 15}, {392, 110} };
+    static const SoundNote seq_gundam_beep[]  = { {1046, 60}, {0, 15}, {1318, 90} };
+
     switch(sound) {
-        case MochiSound::HAPPY_CHIRP: {
-            soundManager.playTone(523, 60);
-            delay(20);
-            soundManager.playTone(659, 70);
-            delay(20);
-            soundManager.playTone(784, 90);
-            break;
-        }
-        case MochiSound::LOVE_CHIME: {
-            soundManager.playTone(659, 80);
-            delay(15);
-            soundManager.playTone(880, 120);
-            break;
-        }
-        case MochiSound::GIGGLE: {
-            soundManager.playTone(880, 40);
-            delay(15);
-            soundManager.playTone(988, 40);
-            delay(15);
-            soundManager.playTone(1046, 50);
-            break;
-        }
-        case MochiSound::EATING_MUNCH: {
-            soundManager.playTone(380, 35);
-            break;
-        }
-        case MochiSound::PURR: {
-            soundManager.playTone(220, 120);
-            break;
-        }
-        case MochiSound::SNORE: {
-            soundManager.playTone(165, 180);
-            break;
-        }
-        case MochiSound::WAKEUP: {
-            soundManager.playTone(440, 80);
-            delay(20);
-            soundManager.playTone(880, 100);
-            break;
-        }
-        case MochiSound::ANGRY_GROWL: {
-            soundManager.playTone(130, 200);
-            break;
-        }
-        case MochiSound::DIZZY_STUMBLE: {
-            soundManager.playTone(784, 50);
-            delay(15);
-            soundManager.playTone(659, 50);
-            delay(15);
-            soundManager.playTone(523, 70);
-            break;
-        }
-        case MochiSound::DRIVING_REV: {
-            soundManager.playTone(294, 90);
-            delay(15);
-            soundManager.playTone(392, 110);
-            break;
-        }
-        case MochiSound::GUNDAM_BEEP: {
-            soundManager.playTone(1046, 60);
-            delay(15);
-            soundManager.playTone(1318, 90);
-            break;
-        }
-        default:
-            break;
+        case MochiSound::HAPPY_CHIRP:   soundManager.playSequence(seq_happy_chirp, 5); break;
+        case MochiSound::LOVE_CHIME:    soundManager.playSequence(seq_love_chime, 3); break;
+        case MochiSound::GIGGLE:        soundManager.playSequence(seq_giggle, 5); break;
+        case MochiSound::EATING_MUNCH:  soundManager.playTone(380, 35); break;
+        case MochiSound::PURR:          soundManager.playTone(220, 120); break;
+        case MochiSound::SNORE:         soundManager.playTone(165, 180); break;
+        case MochiSound::WAKEUP:        soundManager.playSequence(seq_wakeup, 3); break;
+        case MochiSound::ANGRY_GROWL:   soundManager.playTone(130, 200); break;
+        case MochiSound::DIZZY_STUMBLE: soundManager.playSequence(seq_dizzy, 5); break;
+        case MochiSound::DRIVING_REV:   soundManager.playSequence(seq_driving_rev, 3); break;
+        case MochiSound::GUNDAM_BEEP:   soundManager.playSequence(seq_gundam_beep, 3); break;
+        default: break;
     }
 #endif
 }

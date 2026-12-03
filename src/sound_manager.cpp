@@ -131,6 +131,9 @@ bool SoundManager::isMasterSwitchOn() const {
 void SoundManager::setMasterSwitch(bool state) {
     settingsManager.get().sound_master_on = state;
     settingsManager.save();
+#if QWATCH_M5STICKS3
+    M5.Speaker.setVolume(state ? static_cast<uint8_t>((getVolumePct() * 255) / 100) : 0);
+#endif
     if (!state) {
         stop();
     }
@@ -145,6 +148,9 @@ void SoundManager::setVolumePct(int pct) {
     if (pct > 100) pct = 100;
     settingsManager.get().volume_pct = pct;
     settingsManager.save();
+#if QWATCH_M5STICKS3
+    M5.Speaker.setVolume(isMasterSwitchOn() ? static_cast<uint8_t>((pct * 255) / 100) : 0);
+#endif
 }
 
 bool SoundManager::isButtonSoundsEnabled() const {
@@ -185,7 +191,7 @@ void SoundManager::stop() {
     active_duty_pct = 0;
 }
 
-void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct) {
+void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t duration_ms) {
 #if QWATCH_M5STICKS3
     if (freq == 0 || duty_pct == 0 || !isMasterSwitchOn() || getVolumePct() == 0) {
         M5.Speaker.stop();
@@ -193,8 +199,10 @@ void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct) {
     }
     uint8_t spk_vol = static_cast<uint8_t>((getVolumePct() * 255) / 100);
     M5.Speaker.setVolume(spk_vol);
-    M5.Speaker.tone(static_cast<float>(freq), 1200);
+    uint32_t dur = (duration_ms > 0) ? duration_ms : UINT32_MAX;
+    M5.Speaker.tone(static_cast<float>(freq), dur);
 #else
+    (void)duration_ms;
     if (freq == 0 || duty_pct == 0) {
         ledcWrite(BUZZER_LEDC_CHANNEL, 0);
         return;
@@ -243,10 +251,10 @@ void SoundManager::startCurrentNote() {
             duty = (uint8_t)(vol * 50 / 100);
             if (duty == 0) duty = 1;
         }
-        applyPwmTone(raw_freq, duty);
+        applyPwmTone(raw_freq, duty, current_sequence[current_note_index].duration);
         is_tone_active = true;
     } else {
-        applyPwmTone(0, 0);
+        applyPwmTone(0, 0, 0);
         is_tone_active = false;
     }
     note_start_time = millis();

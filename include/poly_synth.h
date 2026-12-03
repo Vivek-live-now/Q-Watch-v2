@@ -30,7 +30,10 @@ class PolySynth {
 public:
     static const size_t NUM_CHANNELS = 4;
     static const size_t BUFFER_SIZE = 64;
+    static const size_t PCM_RING_COUNT = 4;
+    static const size_t PCM_FRAME_SIZE = 256;
     static const uint32_t SAMPLE_RATE = 8000;
+    static const int POLY_SPK_CHANNEL = 1;
 
     PolySynth();
 
@@ -57,6 +60,7 @@ public:
 
     // Buffer Synthesis (SIMD Accelerated)
     void renderBuffer(uint8_t* out_mix, size_t len);
+    void renderI2sMixedChunk(uint8_t* out_mix, size_t len);
     const uint8_t* getLastRenderedBuffer() const { return last_mix_buf; }
 
     // Chiptune Song Player
@@ -73,13 +77,17 @@ public:
     uint16_t getSongTotalSteps() const;
 
 private:
-    void generateChannelSamples(uint8_t ch, uint8_t* buf, size_t len);
+    void generateChannelSamples(uint8_t ch, uint8_t* buf, size_t len, bool i2s_centered = false);
     void updateSongSequence();
     void driveBuzzerHardware();
+    void streamI2sAudio();
 
     PolyVoice voices[NUM_CHANNELS];
     ALIGNED16 uint8_t ch_buffers[NUM_CHANNELS][BUFFER_SIZE];
     ALIGNED16 uint8_t last_mix_buf[BUFFER_SIZE];
+    ALIGNED16 uint8_t pcm_ch_tmp[NUM_CHANNELS][PCM_FRAME_SIZE];
+    ALIGNED16 uint8_t pcm_ring[PCM_RING_COUNT][PCM_FRAME_SIZE];
+    uint8_t pcm_ring_idx;
 
     // Chiptune Player state
     bool song_playing;
