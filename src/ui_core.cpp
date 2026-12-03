@@ -2854,7 +2854,7 @@ static void onFmRenameEntered(bool success, const String& result) {
 }
 
 void UICore::handleFileManagerInput() {
-    int total_entries = fm_entry_count + (fm_current_path == "/" ? 1 : 0);
+    int total_entries = fm_entry_count + (fm_current_path == "/" ? 2 : 0);
     ButtonEvent up_evt = btnManager.getEvent(BTN_ID_UP);
     ButtonEvent dn_evt = btnManager.getEvent(BTN_ID_DN);
     ButtonEvent ok_evt = btnManager.getEvent(BTN_ID_OK);
@@ -2873,7 +2873,7 @@ void UICore::handleFileManagerInput() {
                 fullPath = FileManager::normalizePath(fullPath);
 #ifdef ARDUINO
                 if (fm_entries[fm_selection].isDir) {
-                    LittleFS.rmdir(fullPath.c_str());
+                    fileManager.rmdir(fullPath);
                 } else {
                     fileManager.remove(fullPath);
                 }
@@ -3060,6 +3060,21 @@ void UICore::handleFileManagerInput() {
     } else if (ok_evt == BTN_EVT_SHORT_PRESS) {
         if (fm_current_path == "/" && fm_selection == fm_entry_count) {
             current_state = UIState::APP_STORAGE_INFO;
+        } else if (fm_current_path == "/" && fm_selection == fm_entry_count + 1) {
+#ifdef ARDUINO
+            if (fileManager.isSdMounted()) {
+                fileManager.unmountSd();
+                soundManager.playNavBack();
+                showToast("SD UNMOUNTED", 1200);
+            } else if (fileManager.mountSd()) {
+                soundManager.playNavSelect();
+                showToast("SD MOUNTED", 1200);
+            } else {
+                soundManager.playAlert();
+                showToast("NO SD CARD", 1500);
+            }
+            loadDirectory("/");
+#endif
         } else if (fm_selection < fm_entry_count) {
             if (fm_entries[fm_selection].isDir) {
                 String dirName = fm_entries[fm_selection].name;

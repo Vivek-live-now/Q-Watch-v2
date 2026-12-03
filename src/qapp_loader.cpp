@@ -320,12 +320,11 @@ static void live_ir_send_nec(uint32_t address, uint32_t command) {
 }
 
 static bool live_ir_has_received(void) {
-    return false;
+    return irEngine.apiHasReceived();
 }
 
 static bool live_ir_get_received(uint32_t* protocol, uint32_t* address, uint32_t* command) {
-    (void)protocol; (void)address; (void)command;
-    return false;
+    return irEngine.apiGetReceived(protocol, address, command);
 }
 
 static void live_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
@@ -364,9 +363,10 @@ static uint32_t live_random_range(uint32_t min, uint32_t max) {
 
 static int live_file_read(const char* path, void* buf, uint32_t max_len) {
     if (!path || !buf || max_len == 0) return -1;
-    String full_path = String("/apps/") + path;
-    if (!LittleFS.exists(full_path)) return -1;
-    File f = LittleFS.open(full_path, "r");
+    char safe_path[128];
+    if (!QAppLoader::resolveSandboxPath(path, safe_path, sizeof(safe_path))) return -1;
+    if (!fileManager.exists(safe_path)) return -1;
+    File f = fileManager.openFile(safe_path, "r");
     if (!f) return -1;
     size_t read_bytes = f.read((uint8_t*)buf, max_len);
     f.close();
@@ -375,8 +375,10 @@ static int live_file_read(const char* path, void* buf, uint32_t max_len) {
 
 static int live_file_write(const char* path, const void* buf, uint32_t len) {
     if (!path || !buf) return -1;
-    String full_path = String("/apps/") + path;
-    File f = LittleFS.open(full_path, "w");
+    char safe_path[128];
+    if (!QAppLoader::resolveSandboxPath(path, safe_path, sizeof(safe_path))) return -1;
+    fileManager.ensureParentDir(String(safe_path));
+    File f = fileManager.openFile(safe_path, "w");
     if (!f) return -1;
     size_t written = f.write((const uint8_t*)buf, len);
     f.close();
@@ -385,8 +387,9 @@ static int live_file_write(const char* path, const void* buf, uint32_t len) {
 
 static bool live_file_exists(const char* path) {
     if (!path) return false;
-    String full_path = String("/apps/") + path;
-    return LittleFS.exists(full_path);
+    char safe_path[128];
+    if (!QAppLoader::resolveSandboxPath(path, safe_path, sizeof(safe_path))) return false;
+    return fileManager.exists(safe_path);
 }
 
 static void live_log_print(const char* msg) {
@@ -394,7 +397,7 @@ static void live_log_print(const char* msg) {
 }
 
 static void live_exit_app(void) {
-    qappLoader.unloadApp();
+    qappLoader.requestExit();
 }
 
 #endif // ARDUINO
@@ -472,8 +475,76 @@ const QWatchAPI* QAppLoader::getLiveApi() {
 // -------------------------------------------------------------
 // QAppLoader Implementation
 // -------------------------------------------------------------
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool QAppLoader::resolveSandboxPath(const char* rel_path, char* out_buf, size_t out_size) {
+    if (!rel_path || !out_buf || out_size < 8) return false;
+
+    // URL-decode single-pass & reject control chars, NUL, and backslashes
+    char decoded[128];
+    size_t dlen = 0;
+    for (size_t i = 0; rel_path[i] != '\0'; ++i) {
+        if (dlen + 1 >= sizeof(decoded)) return false;
+        unsigned char uc = (unsigned char)rel_path[i];
+        if (uc == '%' && rel_path[i + 1] != '\0' && rel_path[i + 2] != '\0') {
+            int hi = hex_nibble(rel_path[i + 1]);
+            int lo = hex_nibble(rel_path[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                uc = (unsigned char)((hi << 4) | lo);
+                i += 2;
+            }
+        }
+        if (uc == '\0' || uc == '\\' || uc < 32 || uc == 127) {
+            return false;
+        }
+        decoded[dlen++] = (char)uc;
+    }
+    decoded[dlen] = '\0';
+    if (dlen == 0) return false;
+
+    // Strip optional leading /apps/ prefix or leading slashes before validating segments
+    const char* p = decoded;
+    while (*p == '/') p++;
+    if (strncmp(p, "apps/", 5) == 0) {
+        p += 5;
+        while (*p == '/') p++;
+    }
+    if (*p == '\0') return false;
+
+    // Validate segments strictly: reject "." or ".." path traversal segments
+    char norm[112];
+    size_t nlen = 0;
+    while (*p != '\0') {
+        while (*p == '/') p++;
+        if (*p == '\0') break;
+        const char* seg_start = p;
+        while (*p != '\0' && *p != '/') p++;
+        size_t seg_len = (size_t)(p - seg_start);
+        if (seg_len == 1 && seg_start[0] == '.') return false;
+        if (seg_len == 2 && seg_start[0] == '.' && seg_start[1] == '.') return false;
+        if (nlen > 0) {
+            if (nlen + 1 >= sizeof(norm)) return false;
+            norm[nlen++] = '/';
+        }
+        if (nlen + seg_len >= sizeof(norm)) return false;
+        memcpy(norm + nlen, seg_start, seg_len);
+        nlen += seg_len;
+    }
+    norm[nlen] = '\0';
+    if (nlen == 0) return false;
+
+    int written = snprintf(out_buf, out_size, "/apps/%s", norm);
+    return (written > 6 && (size_t)written < out_size);
+}
+
 QAppLoader::QAppLoader()
     : is_running(false),
+      exit_requested(false),
       code_memory(nullptr),
       code_allocated_size(0),
       data_memory(nullptr),
@@ -503,13 +574,15 @@ QAppErrorCode QAppLoader::validateFileHeader(const QAppFileHeader& hdr, uint32_t
     if (hdr.code_size == 0) {
         return QAPP_ERR_CORRUPT_HEADER;
     }
-    if (hdr.code_offset + hdr.code_size > fileSize) {
+    uint64_t code_end = (uint64_t)hdr.code_offset + (uint64_t)hdr.code_size;
+    if (code_end > fileSize) {
         return QAPP_ERR_CORRUPT_HEADER;
     }
-    if (hdr.data_offset + hdr.data_size > fileSize) {
+    uint64_t data_end = (uint64_t)hdr.data_offset + (uint64_t)hdr.data_size;
+    if (data_end > fileSize) {
         return QAPP_ERR_CORRUPT_HEADER;
     }
-    uint32_t reloc_end = hdr.reloc_offset + (hdr.reloc_count * sizeof(QAppReloc));
+    uint64_t reloc_end = (uint64_t)hdr.reloc_offset + ((uint64_t)hdr.reloc_count * sizeof(QAppReloc));
     if (reloc_end > fileSize) {
         return QAPP_ERR_CORRUPT_HEADER;
     }
@@ -523,8 +596,8 @@ QAppErrorCode QAppLoader::inspectFile(const char* path, QAppFileHeader* out_hdr)
     if (!path || !out_hdr) return QAPP_ERR_INVALID_PARAM;
 
 #ifdef ARDUINO
-    if (!LittleFS.exists(path)) return QAPP_ERR_FILE_NOT_FOUND;
-    File f = LittleFS.open(path, "r");
+    if (!fileManager.exists(path)) return QAPP_ERR_FILE_NOT_FOUND;
+    File f = fileManager.openFile(path, "r");
     if (!f) return QAPP_ERR_FILE_NOT_FOUND;
     uint32_t fsize = f.size();
     if (fsize < sizeof(QAppFileHeader)) {
@@ -578,10 +651,11 @@ QAppErrorCode QAppLoader::loadApp(const char* path) {
     const QAppHeader* builtin_hdr = find_builtin_app(app_fname);
 
 #ifdef ARDUINO
-    if (!LittleFS.exists(path)) {
+    if (!fileManager.exists(path)) {
         if (builtin_hdr) {
             initLiveApi();
             active_header = *builtin_hdr;
+            exit_requested = false;
             int init_res = active_header.init(&s_live_qwatch_api);
             if (init_res != QAPP_OK) return QAPP_ERR_INIT_FAILED;
             is_running = true;
@@ -589,7 +663,7 @@ QAppErrorCode QAppLoader::loadApp(const char* path) {
         }
         return QAPP_ERR_FILE_NOT_FOUND;
     }
-    File f = LittleFS.open(path, "r");
+    File f = fileManager.openFile(path, "r");
     if (!f) {
         if (builtin_hdr) {
             initLiveApi();
@@ -724,6 +798,13 @@ QAppErrorCode QAppLoader::loadApp(const char* path) {
             }
 
             uint8_t* target_base = (reloc.section == 0) ? code_buf : data_buf;
+            uint32_t target_limit = (reloc.section == 0) ? fhdr.code_size : total_data;
+            if (target_limit < sizeof(uint32_t) || reloc.offset > target_limit - sizeof(uint32_t)) {
+                heap_caps_free(code_buf);
+                free(data_buf);
+                f.close();
+                return QAPP_ERR_CORRUPT_HEADER;
+            }
             uint32_t* target_word = (uint32_t*)(target_base + reloc.offset);
 
             if (reloc.type == QRELOC_CODE_ADDR) {
@@ -1083,21 +1164,31 @@ void QAppLoader::update(float dt) {
     if (is_running && active_header.update) {
         active_header.update(dt);
     }
+    if (exit_requested) {
+        unloadApp();
+    }
 }
 
 void QAppLoader::render() {
-    if (is_running && active_header.render) {
+    if (is_running && !exit_requested && active_header.render) {
         active_header.render();
+    }
+    if (exit_requested) {
+        unloadApp();
     }
 }
 
 void QAppLoader::handleButton(uint8_t btn, QButtonEvent evt) {
-    if (is_running && active_header.on_button) {
+    if (is_running && !exit_requested && active_header.on_button) {
         active_header.on_button(btn, evt);
+    }
+    if (exit_requested) {
+        unloadApp();
     }
 }
 
 void QAppLoader::unloadApp() {
+    exit_requested = false;
     if (is_running) {
         if (active_header.teardown) {
             active_header.teardown();
@@ -1106,6 +1197,9 @@ void QAppLoader::unloadApp() {
         soundManager.stop();
         ledManager.setMode(LedMode::OFF);
         max30102Manager.disableSensor();
+        if (irEngine.isCapturing()) {
+            irEngine.stopCapture();
+        }
 #endif
         is_running = false;
     }

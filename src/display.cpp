@@ -3047,7 +3047,7 @@ void DisplayManager::drawFileManager() {
 
     int count = ui.getFmEntryCount();
     bool isRoot = (path == "/");
-    int total_items = count + (isRoot ? 1 : 0);
+    int total_items = count + (isRoot ? 2 : 0);
 
     if (total_items == 0) {
         oled.setFont(u8g2_font_6x10_tf);
@@ -3072,6 +3072,8 @@ void DisplayManager::drawFileManager() {
         String displayName;
         if (isRoot && idx == count) {
             displayName = "STORAGE INFO";
+        } else if (isRoot && idx == count + 1) {
+            displayName = fileManager.isSdMounted() ? "[UNMOUNT SD]" : "[MOUNT SD]";
         } else {
             displayName = entries[idx].name;
             if (entries[idx].isDir) {
@@ -3311,17 +3313,31 @@ void DisplayManager::drawStorageInfo() {
     size_t free = fileManager.freeSpace();
     size_t used = total - free;
 
-    oled.setFont(u8g2_font_6x10_tf);
+    char buf[36];
+    if (fileManager.isSdMounted()) {
+        oled.setFont(u8g2_font_5x7_tf);
+        snprintf(buf, sizeof(buf), "LFS: %u/%u KB", (unsigned)(used / 1024), (unsigned)(total / 1024));
+        oled.drawStr(0, 32, buf);
+        snprintf(buf, sizeof(buf), "LFS Free: %u KB", (unsigned)(free / 1024));
+        oled.drawStr(0, 42, buf);
 
-    char buf[32];
-    snprintf(buf, sizeof(buf), "Total: %u B", total);
-    oled.drawStr(0, 35, buf);
+        size_t sd_tot_mb = fileManager.sdTotalSpace() / (1024 * 1024);
+        size_t sd_free_mb = fileManager.sdFreeSpace() / (1024 * 1024);
+        snprintf(buf, sizeof(buf), "SD Total: %u MB", (unsigned)sd_tot_mb);
+        oled.drawStr(0, 53, buf);
+        snprintf(buf, sizeof(buf), "SD Free:  %u MB", (unsigned)sd_free_mb);
+        oled.drawStr(0, 63, buf);
+    } else {
+        oled.setFont(u8g2_font_6x10_tf);
+        snprintf(buf, sizeof(buf), "Total: %u B", (unsigned)total);
+        oled.drawStr(0, 35, buf);
 
-    snprintf(buf, sizeof(buf), "Used:  %u B", used);
-    oled.drawStr(0, 48, buf);
+        snprintf(buf, sizeof(buf), "Used:  %u B", (unsigned)used);
+        oled.drawStr(0, 48, buf);
 
-    snprintf(buf, sizeof(buf), "Free:  %u B", free);
-    oled.drawStr(0, 61, buf);
+        snprintf(buf, sizeof(buf), "Free:  %u B", (unsigned)free);
+        oled.drawStr(0, 61, buf);
+    }
 }
 
 void DisplayManager::drawMenu(const char* title, const char** items, int item_count) {

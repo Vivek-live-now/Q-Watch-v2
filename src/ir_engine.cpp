@@ -1,6 +1,7 @@
 #include "ir_engine.h"
 #include "hw_config.h"
 #include "file_manager.h"
+#include "sound_manager.h"
 #if QWATCH_M5STICKS3
 #include <M5Unified.h>
 #endif
@@ -88,6 +89,7 @@ IREngine::IREngine() :
     irsend(IR_TX, false, true),
     irrecv(IR_RX, 1024, 50, true),
     capturing(false),
+    api_rx_cached(false),
     calibrated_offset(0),
     polarity_inverted(false),
     last_lab_status("IDLE"),
@@ -329,6 +331,9 @@ bool IREngine::sendParsed(const String& protocol, uint32_t address, uint32_t com
         bits = getProtocolDefaultBits(p);
     }
     if (bits == 0 || bits > 128) return false;
+    if (capturing) {
+        stopCapture();
+    }
 
     if (p.equalsIgnoreCase("RCA")) {
         if (bits != 24) return false;
@@ -427,6 +432,9 @@ bool IREngine::sendRaw(const uint16_t* timings, size_t count, uint32_t frequency
     for (size_t i = 0; i < count; i++) {
         if (timings[i] == 0) return false;
     }
+    if (capturing) {
+        stopCapture();
+    }
     uint16_t khz = (frequency > 1000) ? (frequency / 1000) : (frequency > 0 ? frequency : 38);
     irsend.sendRaw(timings, count, khz);
     return true;
@@ -452,8 +460,11 @@ bool IREngine::sendButton(const IrButton& btn) {
 }
 
 void IREngine::startCapture() {
+    if (capturing) return;
+    api_rx_cached = false;
 #if QWATCH_M5STICKS3
-    // M5StickS3 shares amp/IR path: disable speaker amp while IR RX is active
+    // M5StickS3 shares amp/IR path: silence and release speaker amp before enabling IR RX
+    soundManager.stop();
     M5.Speaker.end();
 #endif
     irrecv.enableIRIn();
@@ -461,11 +472,35 @@ void IREngine::startCapture() {
 }
 
 void IREngine::stopCapture() {
+    if (!capturing) return;
     irrecv.disableIRIn();
     capturing = false;
+    api_rx_cached = false;
 #if QWATCH_M5STICKS3
     M5.Speaker.begin();
+    soundManager.reinitHardware();
 #endif
+}
+
+bool IREngine::apiHasReceived() {
+    if (api_rx_cached) return true;
+    if (!capturing) {
+        startCapture();
+    }
+    if (checkCapturedSignal(api_rx_btn)) {
+        api_rx_cached = true;
+        return true;
+    }
+    return false;
+}
+
+bool IREngine::apiGetReceived(uint32_t* out_protocol, uint32_t* out_address, uint32_t* out_command) {
+    if (!apiHasReceived()) return false;
+    if (out_protocol) *out_protocol = (uint32_t)strToDecodeType(api_rx_btn.protocol);
+    if (out_address) *out_address = api_rx_btn.address;
+    if (out_command) *out_command = api_rx_btn.command;
+    api_rx_cached = false;
+    return true;
 }
 
 bool IREngine::checkCapturedSignal(IrButton& out_btn) {
@@ -915,6 +950,13 @@ void IREngine::pulseLedDc(uint32_t duration_ms) {
 
 bool IREngine::runLoopbackTest(String& out_result) {
     if (carrier_test_active) stopCarrierTest();
+    bool was_capturing = capturing;
+#if QWATCH_M5STICKS3
+    if (!was_capturing) {
+        soundManager.stop();
+        M5.Speaker.end();
+    }
+#endif
     irrecv.enableIRIn();
     delay(30);
 
@@ -933,7 +975,14 @@ bool IREngine::runLoopbackTest(String& out_result) {
         delay(10);
     }
     irrecv.disableIRIn();
-    if (capturing) irrecv.enableIRIn();
+    if (was_capturing) {
+        irrecv.enableIRIn();
+    } else {
+#if QWATCH_M5STICKS3
+        M5.Speaker.begin();
+        soundManager.reinitHardware();
+#endif
+    }
 
     if (received) {
         char hexb[16];

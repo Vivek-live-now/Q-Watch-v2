@@ -71,6 +71,10 @@ public:
     bool isCapturing() const { return capturing; }
     bool checkCapturedSignal(IrButton& out_btn);
 
+    // QApp API Non-Blocking IR RX Cache
+    bool apiHasReceived();
+    bool apiGetReceived(uint32_t* out_protocol, uint32_t* out_address, uint32_t* out_command);
+
     // TV-B-Gone
     void startTvBGone();
     void stopTvBGone();
@@ -116,6 +120,8 @@ private:
     IRrecv irrecv;
     decode_results results;
     bool capturing;
+    bool api_rx_cached;
+    IrButton api_rx_btn;
 
     // Diagnostics & Hardware Config
     int8_t calibrated_offset;

@@ -6,6 +6,7 @@
 #include <LittleFS.h>
 #include "button_manager.h"
 #include "display.h"
+#include "file_manager.h"
 #include "sound_manager.h"
 #include "hw_config.h"
 #include "simd_accel.h"
@@ -315,11 +316,11 @@ bool AnimEngine::open(const char* filepath) {
     close();
 
 #ifdef ARDUINO
-    if (!LittleFS.exists(filepath)) {
+    if (!fileManager.exists(filepath)) {
         setError("FILE NOT FOUND");
         return false;
     }
-    anim_file = LittleFS.open(filepath, "r");
+    anim_file = fileManager.openFile(filepath, "r");
     if (!anim_file) {
         setError("OPEN FAILED");
         return false;

@@ -27,6 +27,10 @@ public:
     void render();
     void handleButton(uint8_t btn, QButtonEvent evt);
     void unloadApp();
+    void requestExit() { exit_requested = true; }
+    bool isExitRequested() const { return exit_requested; }
+
+    static bool resolveSandboxPath(const char* rel_path, char* out_buf, size_t out_size);
 
     bool isRunning() const { return is_running; }
     const QAppHeader* getActiveHeader() const { return is_running ? &active_header : nullptr; }
@@ -42,6 +46,7 @@ public:
 
 private:
     bool is_running;
+    bool exit_requested;
     QAppFileHeader active_file_header;
     QAppHeader active_header;
     uint8_t* code_memory;
