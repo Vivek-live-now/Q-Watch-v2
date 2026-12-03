@@ -36,6 +36,7 @@ ButtonManager::ButtonManager()
 void ButtonManager::playHoldTick(uint16_t freq, uint16_t dur_ms) {
 #if QWATCH_M5STICKS3 && !defined(HOST_TEST)
     if (M5.Speaker.isEnabled() &&
+        !soundManager.isIrRxMuted() &&
         soundManager.isButtonSoundsEnabled() &&
         !soundManager.isPlaying() &&
         !powerManager.isEcoAudioMuteEnabled()) {

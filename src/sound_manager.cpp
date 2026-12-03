@@ -100,10 +100,19 @@ SoundManager::SoundManager() :
     note_start_time(0),
     active_duty_pct(0),
     is_playing(false),
-    is_tone_active(false)
+    is_tone_active(false),
+    ir_rx_muted(false)
 {}
 
+void SoundManager::setIrRxMute(bool muted) {
+    if (muted) {
+        stop();
+    }
+    ir_rx_muted = muted;
+}
+
 void SoundManager::reinitHardware() {
+    if (ir_rx_muted) return;
 #if QWATCH_M5STICKS3
     if (M5.Speaker.isEnabled()) {
         M5.Speaker.stop();
@@ -223,7 +232,7 @@ static void ensure_sine_lut() {
 
 void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t duration_ms) {
 #if QWATCH_M5STICKS3
-    if (!M5.Speaker.isEnabled()) return;
+    if (ir_rx_muted || !M5.Speaker.isEnabled()) return;
     if (freq == 0 || duty_pct == 0 || !isMasterSwitchOn() || getVolumePct() == 0) {
         M5.Speaker.stop(0);
         return;
@@ -289,7 +298,7 @@ void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t durati
 }
 
 void SoundManager::playSequence(const SoundNote* sequence, uint8_t length) {
-    if (!isMasterSwitchOn() || getStyle() == SoundStyle::SILENT || getVolumePct() == 0) return;
+    if (ir_rx_muted || !isMasterSwitchOn() || getStyle() == SoundStyle::SILENT || getVolumePct() == 0) return;
     current_sequence = sequence;
     sequence_length = length;
     current_note_index = 0;
@@ -299,7 +308,7 @@ void SoundManager::playSequence(const SoundNote* sequence, uint8_t length) {
 }
 
 void SoundManager::playTone(uint16_t freq, uint16_t duration_ms, uint8_t duty_pct) {
-    if (!isMasterSwitchOn() || getVolumePct() == 0) return;
+    if (ir_rx_muted || !isMasterSwitchOn() || getVolumePct() == 0) return;
     active_duty_pct = duty_pct;
     dynamic_sequence[0] = { freq, duration_ms };
     playSequence(dynamic_sequence, 1);

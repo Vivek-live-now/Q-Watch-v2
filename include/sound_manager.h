@@ -81,6 +81,8 @@ public:
     SoundStyle getStyle() const;
 
     bool isPlaying() const { return is_playing; }
+    void setIrRxMute(bool muted);
+    bool isIrRxMuted() const { return ir_rx_muted; }
 
 private:
     void startCurrentNote();
@@ -94,6 +96,7 @@ private:
     uint8_t active_duty_pct;
     bool is_playing;
     bool is_tone_active;
+    bool ir_rx_muted;
 };
 
 extern SoundManager soundManager;

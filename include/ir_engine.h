@@ -146,6 +146,8 @@ private:
 
     void loadDefaultTvBGoneCodes();
     void ensureIrDirectory();
+    void prepareHardwareForIrRx();
+    void restoreHardwareAfterIrRx();
 };
 
 extern IREngine irEngine;

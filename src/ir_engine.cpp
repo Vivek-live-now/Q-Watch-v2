@@ -5,6 +5,9 @@
 #if QWATCH_M5STICKS3
 #include <M5Unified.h>
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(ESP32)
+#include <driver/gpio.h>
+#endif
 
 IREngine irEngine;
 
@@ -484,17 +487,55 @@ bool IREngine::sendButton(const IrButton& btn) {
     return success;
 }
 
+void IREngine::prepareHardwareForIrRx() {
+#if QWATCH_M5STICKS3
+    // M5StickS3 shares amp/IR path: mute audio guards, stop M5.Speaker, and
+    // force M5PM1 (0x6E) GPIO3 speaker PA output LOW (works around M5Unified 0.2.29
+    // reg 0x16 bit-mask bug where GPIO3 bits 7:6 were not cleared to GPIO mode).
+    soundManager.setIrRxMute(true);
+    M5.Speaker.end();
+    M5.In_I2C.bitOff(0x6E, 0x16, 0x03 << 6, 100000);
+    M5.In_I2C.bitOn(0x6E, 0x10, 1 << 3, 100000);
+    M5.In_I2C.bitOff(0x6E, 0x13, 1 << 3, 100000);
+    M5.In_I2C.bitOff(0x6E, 0x11, 1 << 3, 100000);
+    ensureExtPower();
+#endif
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(ESP32)
+    // GPIO42 defaults to MTMS (JTAG); release to plain GPIO with internal pull-up
+    // required by the active-low open-drain IR receiver on M5StickS3.
+    gpio_reset_pin((gpio_num_t)IR_RX);
+#endif
+    pinMode(IR_RX, INPUT_PULLUP);
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(ESP32)
+    gpio_set_pull_mode((gpio_num_t)IR_RX, GPIO_PULLUP_ONLY);
+#endif
+
+    // Allow EXT_5V boost and IR RX inrush LOW dip to settle back HIGH before arming ISR.
+    delay(120);
+    uint32_t settle_start = millis();
+    while (digitalRead(IR_RX) == LOW && (millis() - settle_start) < 250) {
+        delay(5);
+    }
+
+    irrecv.enableIRIn(true);
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(ESP32)
+    gpio_set_pull_mode((gpio_num_t)IR_RX, GPIO_PULLUP_ONLY);
+#endif
+    irrecv.resume();
+}
+
+void IREngine::restoreHardwareAfterIrRx() {
+#if QWATCH_M5STICKS3
+    soundManager.setIrRxMute(false);
+    M5.Speaker.begin();
+    soundManager.reinitHardware();
+#endif
+}
+
 void IREngine::startCapture() {
     if (capturing) return;
     api_rx_cached = false;
-#if QWATCH_M5STICKS3
-    // M5StickS3 shares amp/IR path: silence and disable AW8737/ES8311 speaker stage before IR RX
-    soundManager.stop();
-    M5.Speaker.end();
-    ensureExtPower();
-    delay(15);
-#endif
-    irrecv.enableIRIn();
+    prepareHardwareForIrRx();
     capturing = true;
 }
 
@@ -503,10 +544,7 @@ void IREngine::stopCapture() {
     irrecv.disableIRIn();
     capturing = false;
     api_rx_cached = false;
-#if QWATCH_M5STICKS3
-    M5.Speaker.begin();
-    soundManager.reinitHardware();
-#endif
+    restoreHardwareAfterIrRx();
 }
 
 bool IREngine::apiHasReceived() {
@@ -544,6 +582,16 @@ bool IREngine::checkCapturedSignal(IrButton& out_btn) {
         if (raw_len > MAX_IR_RAW_TIMINGS) {
             raw_len = MAX_IR_RAW_TIMINGS;
             out_btn.truncated = true;
+        }
+
+        // Reject tiny startup/electrical glitches when protocol decode fails
+        if (results.decode_type == UNKNOWN && raw_len < 10) {
+            uint32_t rca_addr = 0, rca_cmd = 0;
+            if (!decodeRCAFromRaw(raw_arr, raw_len, rca_addr, rca_cmd)) {
+                delete[] raw_arr;
+                irrecv.resume();
+                return false;
+            }
         }
 
         for (uint16_t i = 0; i < raw_len; i++) {
@@ -981,16 +1029,10 @@ void IREngine::pulseLedDc(uint32_t duration_ms) {
 bool IREngine::runLoopbackTest(String& out_result) {
     if (carrier_test_active) stopCarrierTest();
     bool was_capturing = capturing;
-#if QWATCH_M5STICKS3
-    if (!was_capturing) {
-        soundManager.stop();
-        M5.Speaker.end();
+    if (was_capturing) {
+        irrecv.disableIRIn();
     }
-    ensureExtPower();
-    delay(15);
-#endif
-    irrecv.enableIRIn();
-    delay(30);
+    prepareHardwareForIrRx();
 
     // Send a known test code: NEC 0x00FF807F (Address 0x00FF, Command 0x807F)
     const uint32_t TEST_CODE = 0x00FF807F;
@@ -1008,12 +1050,9 @@ bool IREngine::runLoopbackTest(String& out_result) {
     }
     irrecv.disableIRIn();
     if (was_capturing) {
-        irrecv.enableIRIn();
+        prepareHardwareForIrRx();
     } else {
-#if QWATCH_M5STICKS3
-        M5.Speaker.begin();
-        soundManager.reinitHardware();
-#endif
+        restoreHardwareAfterIrRx();
     }
 
     if (received) {
