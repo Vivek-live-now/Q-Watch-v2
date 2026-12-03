@@ -18,7 +18,7 @@ static void test_button_manager_option_a() {
     ButtonManager bm;
     bm.begin();
 
-    // 1. Instant single-tap BtnA (< 450ms) -> UP SHORT_PRESS, no OK event
+    // 1. Instant single-tap BtnA (< 280ms) -> UP SHORT_PRESS, no OK event
     bm.processM5InputsForTest(true, true, false, false, false, false, 100);
     assert(bm.isPressed(BTN_ID_UP));
     assert(!bm.isPressed(BTN_ID_OK));
@@ -28,7 +28,7 @@ static void test_button_manager_option_a() {
     assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_NONE);
     assert(!bm.hasAnyEvent());
 
-    // 2. Instant single-tap BtnB (< 450ms) -> DN SHORT_PRESS, no CANCEL event
+    // 2. Instant single-tap BtnB (< 280ms) -> DN SHORT_PRESS, no CANCEL event
     bm.processM5InputsForTest(false, false, false, true, true, false, 1000);
     assert(bm.isPressed(BTN_ID_DN));
     assert(!bm.isPressed(BTN_ID_CANCEL));
@@ -36,55 +36,63 @@ static void test_button_manager_option_a() {
     assert(bm.getEvent(BTN_ID_DN) == BTN_EVT_SHORT_PRESS);
     assert(bm.getEvent(BTN_ID_CANCEL) == BTN_EVT_NONE);
 
-    // 3. Hold BtnA 450..1099ms -> OK SHORT_PRESS on release (not UP)
+    // 3. Hold BtnA >= 280ms -> OK SHORT_PRESS fires immediately at 280ms (no blind release window or UP fire)
     bm.processM5InputsForTest(true, true, false, false, false, false, 2000);
-    bm.processM5InputsForTest(true, false, false, false, false, false, 2450);
+    bm.processM5InputsForTest(true, false, false, false, false, false, 2280);
     assert(!bm.isPressed(BTN_ID_UP));
     assert(bm.isPressed(BTN_ID_OK));
-    assert(bm.peekEvent(BTN_ID_OK) == BTN_EVT_NONE); // Wait for release or 1100ms
-    bm.processM5InputsForTest(false, false, true, false, false, false, 2700);
     assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_SHORT_PRESS);
     assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_NONE);
+    bm.processM5InputsForTest(false, false, true, false, false, false, 2500);
+    assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_NONE);
+    assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_NONE);
 
-    // 4. Hold BtnA >= 1100ms -> OK LONG_PRESS immediately at 1100ms, no double-fire on release
+    // 4. Hold BtnA >= 1000ms -> consumes OK SHORT at 280ms, emits OK LONG_PRESS at 1000ms, no stray release event
     bm.processM5InputsForTest(true, true, false, false, false, false, 3000);
-    bm.processM5InputsForTest(true, false, false, false, false, false, 3450);
-    bm.processM5InputsForTest(true, false, false, false, false, false, 4100);
+    bm.processM5InputsForTest(true, false, false, false, false, false, 3280);
+    assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_SHORT_PRESS);
+    bm.processM5InputsForTest(true, false, false, false, false, false, 4000);
     assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_LONG_PRESS);
     bm.processM5InputsForTest(false, false, true, false, false, false, 4300);
     assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_NONE);
     assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_NONE);
 
-    // 5. Hold BtnB 450..1099ms -> CANCEL SHORT_PRESS; >= 1100ms -> CANCEL LONG_PRESS (for .qapp / AirMouse exit)
+    // 5. Hold BtnB >= 280ms -> CANCEL SHORT_PRESS immediate; >= 1000ms -> CANCEL LONG_PRESS
     bm.processM5InputsForTest(false, false, false, true, true, false, 5000);
-    bm.processM5InputsForTest(false, false, false, true, false, false, 5500);
-    bm.processM5InputsForTest(false, false, false, false, false, true, 5600);
+    bm.processM5InputsForTest(false, false, false, true, false, false, 5280);
     assert(bm.getEvent(BTN_ID_CANCEL) == BTN_EVT_SHORT_PRESS);
     assert(bm.getEvent(BTN_ID_DN) == BTN_EVT_NONE);
+    bm.processM5InputsForTest(false, false, false, false, false, true, 5400);
+    assert(bm.getEvent(BTN_ID_CANCEL) == BTN_EVT_NONE);
 
     bm.processM5InputsForTest(false, false, false, true, true, false, 6000);
-    bm.processM5InputsForTest(false, false, false, true, false, false, 6450);
-    bm.processM5InputsForTest(false, false, false, true, false, false, 7100);
+    bm.processM5InputsForTest(false, false, false, true, false, false, 6280);
+    assert(bm.getEvent(BTN_ID_CANCEL) == BTN_EVT_SHORT_PRESS);
+    bm.processM5InputsForTest(false, false, false, true, false, false, 7000);
     assert(bm.getEvent(BTN_ID_CANCEL) == BTN_EVT_LONG_PRESS);
     bm.processM5InputsForTest(false, false, false, false, false, true, 7250);
     assert(bm.getEvent(BTN_ID_CANCEL) == BTN_EVT_NONE);
 
-    // 6. Tap-and-hold BtnA -> UP LONG_PRESS at +450ms, then UP REPEAT every +300ms
+    // 6. Tap BtnA (UP) and immediately hold BtnA (>=280ms) -> must select OK reliably (never hijacked)
     bm.processM5InputsForTest(true, true, false, false, false, false, 8000);
     bm.processM5InputsForTest(false, false, true, false, false, false, 8080);
     assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_SHORT_PRESS);
 
-    bm.processM5InputsForTest(true, true, false, false, false, false, 8250); // within 350ms window
-    bm.processM5InputsForTest(true, false, false, false, false, false, 8700); // +450ms
-    assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_LONG_PRESS);
-    assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_NONE);
-    bm.processM5InputsForTest(true, false, false, false, false, false, 9000); // +300ms
-    assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_REPEAT);
-    bm.processM5InputsForTest(false, false, true, false, false, false, 9100);
+    bm.processM5InputsForTest(true, true, false, false, false, false, 8200);
+    bm.processM5InputsForTest(true, false, false, false, false, false, 8480);
+    assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_SHORT_PRESS);
     assert(bm.getEvent(BTN_ID_UP) == BTN_EVT_NONE);
-    assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_NONE);
+    bm.processM5InputsForTest(false, false, true, false, false, false, 8600);
+    assert(!bm.hasAnyEvent());
 
-    // 7. Rapid double-tap BtnB (< 450ms each) must emit 2 DN SHORT_PRESS events (no dropped clicks)
+    // 7. Edge synthesis fallback: missed transient wasPressed flag still registers press & hold OK
+    bm.processM5InputsForTest(true, false, false, false, false, false, 9000);
+    bm.processM5InputsForTest(true, false, false, false, false, false, 9280);
+    assert(bm.getEvent(BTN_ID_OK) == BTN_EVT_SHORT_PRESS);
+    bm.processM5InputsForTest(false, false, false, false, false, false, 9400);
+    assert(!bm.hasAnyEvent());
+
+    // 8. Rapid double-tap BtnB (< 280ms each) must emit 2 DN SHORT_PRESS events (no dropped clicks)
     bm.processM5InputsForTest(false, false, false, true, true, false, 10000);
     bm.processM5InputsForTest(false, false, false, false, false, true, 10080);
     assert(bm.getEvent(BTN_ID_DN) == BTN_EVT_SHORT_PRESS);
@@ -92,7 +100,7 @@ static void test_button_manager_option_a() {
     bm.processM5InputsForTest(false, false, false, false, false, true, 10280);
     assert(bm.getEvent(BTN_ID_DN) == BTN_EVT_SHORT_PRESS);
 
-    // 8. Chord: Hold BtnB + press BtnA -> COMBO_EVT_CANCEL_OK, no stray events on release, cleared by getComboEvent()
+    // 9. Chord: Hold BtnB + press BtnA -> COMBO_EVT_CANCEL_OK, no stray events on release, cleared by getComboEvent()
     bm.processM5InputsForTest(false, false, false, true, true, false, 11000);
     bm.processM5InputsForTest(true, true, false, true, false, false, 11100);
     assert(bm.hasAnyEvent());
@@ -101,7 +109,7 @@ static void test_button_manager_option_a() {
     bm.processM5InputsForTest(false, false, true, false, false, true, 11200);
     assert(!bm.hasAnyEvent());
 
-    printf("  [PASS] ButtonManager Option A timings, tap-and-hold, rapid double-tap, and combo verified.\n");
+    printf("  [PASS] ButtonManager Option A 280ms immediate OK/CANCEL, UP->OK sequence, edge synthesis, and combo verified.\n");
 }
 
 static void test_power_manager_250mah() {

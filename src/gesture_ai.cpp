@@ -1,6 +1,7 @@
 #include "gesture_ai.h"
 #include "settings_data.h"
 #ifndef HOST_TEST
+#include "button_manager.h"
 #include "ui_core.h"
 #include "power_manager.h"
 #include "led_manager.h"
@@ -23,24 +24,24 @@ GestureAI gestureAi;
 // 3: SHAKE
 // 4: RAISE_WAKE
 static const ALIGNED16 int8_t s_gesture_weights[5 * 16] = {
-    // Class 0: NONE / IDLE (Dominates when dynamic features are near zero, independent of static gravity angle)
-    0,  0,  0, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2,  0, -2,
-    // Class 1: WRIST_FLICK (Angular momentum & lateral range, low zero-crossings / tap spike / pitch ramp)
-    0,  0,  0,  0,  0,  0,  2,  2,  0,  4,  3,  4,  1, -2, -3, -3,
-    // Class 2: DOUBLE_TAP (Sharp high-frequency Z-axis impulse spike, low sustained gyro rotation)
-    0,  0,  0, -1, -1,  3, -1, -1,  4, -2, -2, -2,  2,  6, -1, -2,
-    // Class 3: SHAKE (High-frequency multi-axis oscillation, jerk & zero crossings)
-    0,  0,  0,  3,  3,  1,  3,  3,  1, -1, -1, -1,  4, -1, -1,  7,
-    // Class 4: RAISE_WAKE (Smooth positive pitch transition toward viewing angle, low jerk/tap)
-    2,  0,  1,  0,  0,  0,  0,  0,  0,  0,  2,  0, -2, -3, 10, -3
+    // Class 0: NONE / IDLE (Strong rest anchor; drops only when sustained dynamic motion crosses threshold)
+    0,  0,  0, -3, -3, -3, -3, -3, -3, -3, -3, -3, -3, -3,  0, -3,
+    // Class 1: WRIST_FLICK (Requires deliberate brisk wrist snap angular momentum)
+    0,  0,  0,  0,  0,  0,  4,  3,  0,  7,  4,  7,  1, -2, -3, -3,
+    // Class 2: DOUBLE_TAP (Requires sharp high-G Z-axis impulse, rejects gentle button clicks)
+    0,  0,  0, -1, -1,  5, -1, -1,  6, -3, -3, -3,  2, 10, -2, -3,
+    // Class 3: SHAKE (Requires vigorous alternating oscillation & high jerk)
+    0,  0,  0,  3,  3,  1,  5,  5,  1, -1, -1, -1,  6, -1, -1,  9,
+    // Class 4: RAISE_WAKE (Requires deliberate upward pitch ramp + smooth rotation toward viewer)
+    2,  0,  1,  0,  0,  0,  0,  0,  0, -1,  6, -1, -2, -3, 14, -3
 };
 
 static const int32_t s_gesture_bias[5] = {
-    600,  // Class 0: IDLE
-   -240,  // Class 1: WRIST_FLICK
-   -220,  // Class 2: DOUBLE_TAP
-   -420,  // Class 3: SHAKE
-   -260   // Class 4: RAISE_WAKE
+   1100,  // Class 0: IDLE (strong rest margin against casual handling noise)
+   -460,  // Class 1: WRIST_FLICK
+   -480,  // Class 2: DOUBLE_TAP
+   -620,  // Class 3: SHAKE
+   -520   // Class 4: RAISE_WAKE
 };
 
 GestureAI::GestureAI()
@@ -380,23 +381,23 @@ void GestureAI::extractFeatures(int8_t* out_features) {
         return (int8_t)val;
     };
 
-    // Pack 16 quantized INT8 features
+    // Pack 16 quantized INT8 features (scaled so casual wrist tremor stays well below deliberate gestures)
     out_features[0]  = clamp_int8((int)(mean_ax * 64.0f));
     out_features[1]  = clamp_int8((int)(mean_ay * 64.0f));
     out_features[2]  = clamp_int8((int)(mean_az * 64.0f));
-    out_features[3]  = clamp_int8((int)(var_ax * 128.0f));
-    out_features[4]  = clamp_int8((int)(var_ay * 128.0f));
-    out_features[5]  = clamp_int8((int)(var_az * 128.0f));
-    out_features[6]  = clamp_int8((int)((max_ax - min_ax) * 64.0f));
-    out_features[7]  = clamp_int8((int)((max_ay - min_ay) * 64.0f));
-    out_features[8]  = clamp_int8((int)((max_az - min_az) * 64.0f));
-    out_features[9]  = clamp_int8((int)(sum_abs_gx * 0.25f));
-    out_features[10] = clamp_int8((int)(sum_abs_gy * 0.25f));
-    out_features[11] = clamp_int8((int)(sum_abs_gz * 0.25f));
-    out_features[12] = clamp_int8((int)(jerk_acc * 32.0f));
-    out_features[13] = clamp_int8((int)(max_tap_diff * 96.0f));
-    out_features[14] = clamp_int8((int)(delta_pitch * 2.0f));
-    out_features[15] = clamp_int8(zero_crossings * 16);
+    out_features[3]  = clamp_int8((int)(var_ax * 96.0f));
+    out_features[4]  = clamp_int8((int)(var_ay * 96.0f));
+    out_features[5]  = clamp_int8((int)(var_az * 96.0f));
+    out_features[6]  = clamp_int8((int)((max_ax - min_ax) * 48.0f));
+    out_features[7]  = clamp_int8((int)((max_ay - min_ay) * 48.0f));
+    out_features[8]  = clamp_int8((int)((max_az - min_az) * 48.0f));
+    out_features[9]  = clamp_int8((int)(sum_abs_gx * 0.06f));
+    out_features[10] = clamp_int8((int)(sum_abs_gy * 0.06f));
+    out_features[11] = clamp_int8((int)(sum_abs_gz * 0.06f));
+    out_features[12] = clamp_int8((int)(jerk_acc * 24.0f));
+    out_features[13] = clamp_int8((int)(max_tap_diff * 64.0f));
+    out_features[14] = clamp_int8((int)(delta_pitch * 1.5f));
+    out_features[15] = clamp_int8(zero_crossings * 14);
 }
 
 void GestureAI::classifyAndDispatch(uint32_t now_ms) {
@@ -438,8 +439,16 @@ void GestureAI::classifyAndDispatch(uint32_t now_ms) {
         return;
     }
 
-    // Refractory period: avoid rapid duplicate triggers (450ms debounce)
-    if (now_ms - last_trigger_ms < 450) {
+#ifndef HOST_TEST
+    if (detected == GestureType::DOUBLE_TAP &&
+        (btnManager.isPressed(BTN_ID_UP) || btnManager.isPressed(BTN_ID_OK) ||
+         btnManager.isPressed(BTN_ID_DN) || btnManager.isPressed(BTN_ID_CANCEL))) {
+        return;
+    }
+#endif
+
+    // Refractory period: avoid rapid duplicate triggers (900ms debounce)
+    if (now_ms - last_trigger_ms < 900) {
         return;
     }
     last_trigger_ms = now_ms;
@@ -455,10 +464,10 @@ void GestureAI::classifyAndDispatch(uint32_t now_ms) {
         if (ui.isDisplayOff() || displayManager.isDim()) {
             displayManager.setDim(false);
             ui.wakeDisplay();
+            soundManager.playNotification();
         } else {
             ui.resetActivityTimer();
         }
-        soundManager.playNotification();
     } else if (act == GestureAction::ACTION_TOGGLE_TORCH) {
         ledManager.setMasterSwitch(!ledManager.isMasterSwitchOn());
         ui.showToast(ledManager.isMasterSwitchOn() ? "[TORCH ON]" : "[TORCH OFF]", 1000);

@@ -112,8 +112,18 @@ static void test_gesture_ai_inference() {
             tm += 20;
             ai.updateForTest(0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, tm);
         }
-        tm += 500;
+        tm += 1000;
     };
+
+    // 2b. Casual wrist handling (mild 25 deg/s turn + small 0.25g button press + gentle 14 deg tilt) must stay NONE
+    ai.setSensitivity(GestureSensitivity::SENS_HIGH);
+    settle_rest(t);
+    for (int i = 0; i < 16; i++) {
+        t += 20;
+        float dz = (i == 7) ? 0.25f : 0.0f;
+        ai.updateForTest(0.15f, 0.05f, 0.98f + dz, 25.0f, -20.0f, 20.0f, (float)i * 0.9f, 5.0f, t);
+        assert(ai.getLastDetectedGesture() == GestureType::NONE);
+    }
 
     ai.setSensitivity(GestureSensitivity::SENS_MEDIUM);
 

@@ -29,8 +29,8 @@ ButtonManager::ButtonManager()
         buttons[i].combo_handled      = false;
     }
 
-    m5_btn_a = {0, 0, 0, 0, false, false, false, false};
-    m5_btn_b = {0, 0, 0, 0, false, false, false, false};
+    m5_btn_a = {0, false, 0, false, false};
+    m5_btn_b = {0, false, 0, false, false};
 }
 
 void ButtonManager::playHoldTick(uint16_t freq, uint16_t dur_ms) {
@@ -52,15 +52,11 @@ void ButtonManager::absorbHeldButtons() {
     if (digitalRead(M5_BTN_A_PIN) == LOW || M5.BtnA.isPressed()) {
         m5_btn_a.ignore_until_release = true;
         m5_btn_a.stage = 0;
-        m5_btn_a.tap_hold_mode = false;
-        m5_btn_a.tap_hold_long_fired = false;
         m5_btn_a.combo_consumed = false;
     }
     if (digitalRead(M5_BTN_B_PIN) == LOW || M5.BtnB.isPressed()) {
         m5_btn_b.ignore_until_release = true;
         m5_btn_b.stage = 0;
-        m5_btn_b.tap_hold_mode = false;
-        m5_btn_b.tap_hold_long_fired = false;
         m5_btn_b.combo_consumed = false;
     }
 #endif
@@ -107,8 +103,13 @@ void ButtonManager::begin() {
 
 void ButtonManager::updateM5Button(bool is_pressed, bool was_pressed, bool was_released,
                                    uint32_t now, ButtonID short_id, ButtonID hold_id, M5BtnState& st) {
+    // Also synthesize edges from was_down so a missed M5Unified transient flag never loses a press/release
+    bool edge_down = was_pressed || (is_pressed && !st.was_down);
+    bool edge_up   = was_released || (!is_pressed && st.was_down);
+    st.was_down = is_pressed;
+
     if (st.ignore_until_release) {
-        if (!is_pressed || was_released) {
+        if (!is_pressed || edge_up) {
             st.ignore_until_release = false;
         }
         buttons[short_id].current_state = HIGH;
@@ -116,84 +117,43 @@ void ButtonManager::updateM5Button(bool is_pressed, bool was_pressed, bool was_r
         return;
     }
 
-    if (was_pressed) {
+    if (edge_down) {
         st.down_ms = now;
         st.stage = 0;
         st.combo_consumed = false;
-        st.tap_hold_mode = (st.last_tap_release_ms != 0 && (now - st.last_tap_release_ms <= M5_TAP_HOLD_WINDOW_MS));
-        st.tap_hold_long_fired = false;
-        st.last_repeat_ms = 0;
     }
 
     if (is_pressed && !st.combo_consumed) {
         uint32_t held = now - st.down_ms;
-        if (st.tap_hold_mode) {
-            if (!st.tap_hold_long_fired && held >= M5_OK_HOLD_MS) {
-                st.tap_hold_long_fired = true;
-                st.last_repeat_ms = now;
-                if (buttons[short_id].pending_event == BTN_EVT_NONE) {
-                    buttons[short_id].pending_event = BTN_EVT_LONG_PRESS;
-                }
-                playHoldTick(2200, 10);
-            } else if (st.tap_hold_long_fired && (now - st.last_repeat_ms >= REPEAT_DELAY_MS)) {
-                st.last_repeat_ms = now;
-                if (buttons[short_id].pending_event == BTN_EVT_NONE) {
-                    buttons[short_id].pending_event = BTN_EVT_REPEAT;
-                }
+        if (st.stage == 0 && held >= M5_OK_HOLD_MS) {
+            // Trigger OK / CANCEL immediately upon crossing 280ms hold threshold (no blind release window)
+            st.stage = 1;
+            if (buttons[hold_id].pending_event == BTN_EVT_NONE) {
+                buttons[hold_id].pending_event = BTN_EVT_SHORT_PRESS;
             }
-        } else {
-            if (st.stage == 0 && held >= M5_OK_HOLD_MS) {
-                st.stage = 1;
-                playHoldTick(2200, 10);
-            } else if (st.stage == 1 && held >= M5_LONG_HOLD_MS) {
-                st.stage = 2;
-                if (buttons[hold_id].pending_event == BTN_EVT_NONE) {
-                    buttons[hold_id].pending_event = BTN_EVT_LONG_PRESS;
-                }
-                playHoldTick(2900, 14);
+            playHoldTick(2200, 10);
+        } else if (st.stage == 1 && held >= M5_LONG_HOLD_MS) {
+            st.stage = 2;
+            if (buttons[hold_id].pending_event == BTN_EVT_NONE) {
+                buttons[hold_id].pending_event = BTN_EVT_LONG_PRESS;
             }
+            playHoldTick(2900, 14);
         }
     }
 
-    if (was_released) {
-        if (!st.combo_consumed) {
-            if (st.tap_hold_mode) {
-                if (!st.tap_hold_long_fired) {
-                    if (buttons[short_id].pending_event == BTN_EVT_NONE) {
-                        buttons[short_id].pending_event = BTN_EVT_SHORT_PRESS;
-                    }
-                    st.last_tap_release_ms = now ? now : 1;
-                } else {
-                    st.last_tap_release_ms = 0;
-                }
-            } else {
-                if (st.stage == 0) {
-                    if (buttons[short_id].pending_event == BTN_EVT_NONE) {
-                        buttons[short_id].pending_event = BTN_EVT_SHORT_PRESS;
-                    }
-                    st.last_tap_release_ms = now ? now : 1;
-                } else if (st.stage == 1) {
-                    if (buttons[hold_id].pending_event == BTN_EVT_NONE) {
-                        buttons[hold_id].pending_event = BTN_EVT_SHORT_PRESS;
-                    }
-                    st.last_tap_release_ms = 0;
-                } else {
-                    // stage == 2 already emitted hold_id BTN_EVT_LONG_PRESS at 1100ms
-                    st.last_tap_release_ms = 0;
-                }
+    if (edge_up) {
+        if (!st.combo_consumed && st.stage == 0) {
+            if (buttons[short_id].pending_event == BTN_EVT_NONE) {
+                buttons[short_id].pending_event = BTN_EVT_SHORT_PRESS;
             }
-        } else {
-            st.last_tap_release_ms = 0;
         }
         st.stage = 0;
-        st.tap_hold_mode = false;
-        st.tap_hold_long_fired = false;
         st.combo_consumed = false;
     }
 
-    bool active = is_pressed && !was_released && !st.combo_consumed;
-    buttons[short_id].current_state = (active && (st.tap_hold_mode || st.stage == 0)) ? LOW : HIGH;
-    buttons[hold_id].current_state  = (active && !st.tap_hold_mode && st.stage >= 1) ? LOW : HIGH;
+    bool active = is_pressed && !edge_up && !st.combo_consumed;
+    buttons[short_id].current_state = (active && st.stage == 0) ? LOW : HIGH;
+    buttons[hold_id].current_state  = (active && st.stage >= 1) ? LOW : HIGH;
 }
 
 void ButtonManager::updateHardwareButtons() {
@@ -287,8 +247,6 @@ void ButtonManager::processM5Inputs(bool a_pressed, bool a_was_pressed, bool a_w
         pending_combo = COMBO_EVT_CANCEL_OK;
         m5_btn_a.combo_consumed = true;
         m5_btn_b.combo_consumed = true;
-        m5_btn_a.tap_hold_mode = false;
-        m5_btn_b.tap_hold_mode = false;
         buttons[BTN_ID_UP].current_state = HIGH;
         buttons[BTN_ID_OK].current_state = HIGH;
         buttons[BTN_ID_DN].current_state = HIGH;
@@ -314,9 +272,8 @@ void ButtonManager::loop() {
     updateHardwareButtons();
 #else
     // Onboard M5.BtnA (front, GPIO 11) & M5.BtnB (side, GPIO 12) zero-solder Option A routing:
-    //   BtnA <450ms -> UP (SHORT), 450..1099ms -> OK (SHORT on release), >=1100ms -> OK (LONG_PRESS)
-    //   BtnB <450ms -> DN (SHORT), 450..1099ms -> CANCEL (SHORT on release), >=1100ms -> CANCEL (LONG_PRESS)
-    //   Tap-and-hold on BtnA/BtnB -> UP/DN LONG_PRESS (@450ms) + REPEAT (every 300ms)
+    //   BtnA <280ms -> UP (SHORT on release), >=280ms -> OK (SHORT immediate), >=1000ms -> OK (LONG_PRESS)
+    //   BtnB <280ms -> DN (SHORT on release), >=280ms -> CANCEL (SHORT immediate), >=1000ms -> CANCEL (LONG_PRESS)
     //   Holding BtnB + clicking BtnA (or simultaneous chord) -> COMBO_EVT_CANCEL_OK
     processM5Inputs(M5.BtnA.isPressed(), M5.BtnA.wasPressed(), M5.BtnA.wasReleased(),
                     M5.BtnB.isPressed(), M5.BtnB.wasPressed(), M5.BtnB.wasReleased(),

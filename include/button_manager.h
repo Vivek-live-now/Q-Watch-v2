@@ -74,11 +74,8 @@ private:
 
     struct M5BtnState {
         uint32_t down_ms;
-        uint32_t last_tap_release_ms;
-        uint32_t last_repeat_ms;
-        uint8_t stage; // 0: <450ms (UP/DN), 1: 450..1099ms (OK/CANCEL short), 2: >=1100ms (LONG_PRESS)
-        bool tap_hold_mode;
-        bool tap_hold_long_fired;
+        bool was_down;
+        uint8_t stage; // 0: <280ms (UP/DN on release), 1: >=280ms (OK/CANCEL short emitted), 2: >=1000ms (LONG_PRESS)
         bool combo_consumed;
         bool ignore_until_release;
     };
@@ -106,9 +103,8 @@ private:
     static const uint32_t REPEAT_DELAY_MS = 300; // Time between repeats when holding
     static const uint32_t DOUBLE_TAP_WINDOW_MS = 250;
 
-    static const uint32_t M5_OK_HOLD_MS = 450;
-    static const uint32_t M5_LONG_HOLD_MS = 1100;
-    static const uint32_t M5_TAP_HOLD_WINDOW_MS = 350;
+    static const uint32_t M5_OK_HOLD_MS = 280;
+    static const uint32_t M5_LONG_HOLD_MS = 1000;
 };
 
 extern ButtonManager btnManager;
