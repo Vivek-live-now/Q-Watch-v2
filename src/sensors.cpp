@@ -1,11 +1,16 @@
+#ifndef HOST_TEST
 #include "file_manager.h"
+#endif
 #include "settings_data.h"
 #include "sensors.h"
 #include "hw_config.h"
 #include "simd_accel.h"
+#ifndef HOST_TEST
 #include "gesture_ai.h"
+#endif
 #include <math.h>
-#if QWATCH_M5STICKS3
+#include <string.h>
+#if QWATCH_M5STICKS3 && defined(ARDUINO)
 #include <M5Unified.h>
 #endif
 
@@ -57,11 +62,15 @@ SensorManager sensors;
 // Madgwick Beta (Gain)
 #define MADGWICK_BETA 0.1f
 
-SensorManager::SensorManager() : mpu_ok(false), using_m5_imu(false), mag_ok(false), bme_ok(false), mag_type(MagChipType::NONE), mag_i2c_addr(0x2C), mpu_i2c_addr(0x68), reference_pressure(1013.25f), last_bme_update(0), last_bme_log(0), height_state(BmeHeightState::OFF), history_count(0), last_fusion_micros(0), filt_pitch(0.0f), filt_roll(0.0f), stat_sample_count(0), stat_gyro_sum_x(0.0f), stat_gyro_sum_y(0.0f), stat_gyro_sum_z(0.0f), last_fusion_update(0), last_mag_update(0), yaw_initialized(false), tilted_z_mode(false), cal_state(MagCalState::IDLE), last_alt_zero_time(0), sensors_sleeping(false), mag_active(true), gyro_active(true), imu_filter_enabled(true), imu_filter_alpha_q15(8192), mag_filter_mode(MagFilterMode::HYBRID), mag_filter_alpha_q15(8192), mag_hist_count(0), mag_hist_idx(0), mag_kalman_q(0.05f), mag_kalman_r(4.0f), mag_kalman_init(false), last_mag_probe_retry(0), mag_error_count(0) {
+SensorManager::SensorManager() : mpu_ok(false), using_m5_imu(false), mag_ok(false), bme_ok(false), mag_type(MagChipType::NONE), mag_i2c_addr(0x2C), mpu_i2c_addr(0x68), sensors_sleeping(false), mag_active(true), gyro_active(true), imu_filter_enabled(true), imu_filter_alpha_q15(8192), mag_filter_mode(MagFilterMode::HYBRID), mag_filter_alpha_q15(8192), mag_hist_count(0), mag_hist_idx(0), mag_kalman_q(0.05f), mag_kalman_r(4.0f), mag_kalman_init(false), last_mag_probe_retry(0), mag_error_count(0), mag_auto_retry(false), reference_pressure(1013.25f), temp_offset(0.0f), last_alt_zero_time(0), last_bme_update(0), last_bme_log(0), height_state(BmeHeightState::OFF), history_count(0), last_fusion_micros(0), filt_init(false), filt_pitch(0.0f), filt_roll(0.0f), stat_sample_count(0), stat_gyro_sum_x(0.0f), stat_gyro_sum_y(0.0f), stat_gyro_sum_z(0.0f), last_fusion_update(0), last_mag_update(0), yaw_initialized(false), tilted_z_mode(false), cal_state(MagCalState::IDLE), cal_start_time(0), min_x(0), max_x(0), min_y(0), max_y(0), min_z(0), max_z(0) {
     memset(imu_filtered_vec, 0, sizeof(imu_filtered_vec));
     memset(mag_filtered_vec, 0, sizeof(mag_filtered_vec));
     memset(mag_history, 0, sizeof(mag_history));
     memset(mag_kalman_x, 0, sizeof(mag_kalman_x));
+    memset(&raw_data, 0, sizeof(raw_data));
+    memset(&cal_data, 0, sizeof(cal_data));
+    memset(&env_data, 0, sizeof(env_data));
+    memset(&cal_result, 0, sizeof(cal_result));
     for (int i = 0; i < 3; i++) mag_kalman_p[i] = 1.0f;
     q0 = 1.0f; q1 = 0.0f; q2 = 0.0f; q3 = 0.0f;
     orientation.roll = 0; orientation.pitch = 0; orientation.yaw = 0;
@@ -69,6 +78,21 @@ SensorManager::SensorManager() : mpu_ok(false), using_m5_imu(false), mag_ok(fals
     offsets.accel_bias_x = 0; offsets.accel_bias_y = 0; offsets.accel_bias_z = 0;
     offsets.pitch_offset = 0; offsets.roll_offset = 0;
     offsets.swap_xy = false; offsets.inv_x = false; offsets.inv_y = false; offsets.inv_z = false;
+    mag_cal.version = 1;
+    mag_cal.is_valid = false;
+    mag_cal.hard_iron_x = 0.0f; mag_cal.hard_iron_y = 0.0f; mag_cal.hard_iron_z = 0.0f;
+    mag_cal.soft_iron_x = 1.0f; mag_cal.soft_iron_y = 1.0f; mag_cal.soft_iron_z = 1.0f;
+    mag_cal.orientation_mode = 0;
+    mag_cal.invert_z = false;
+    mag_cal.declination = 0.0f;
+    mag_cal.auto_declination = false;
+    pending_cal = mag_cal;
+}
+
+int16_t SensorManager::scaleClampI16(float scaled_val) {
+    if (scaled_val >= 32767.0f) return 32767;
+    if (scaled_val <= -32767.0f) return -32767;
+    return static_cast<int16_t>(lroundf(scaled_val));
 }
 
 const char* SensorManager::getMagFilterModeName() const {
@@ -86,9 +110,11 @@ const char* SensorManager::getMagFilterModeName() const {
 void SensorManager::setMagFilterMode(MagFilterMode mode) {
     mag_filter_mode = mode;
     resetMagFilterState();
+#ifndef HOST_TEST
     prefs.begin("sensors", false);
     prefs.putInt("mag_filt", (int)mode);
     prefs.end();
+#endif
 }
 
 void SensorManager::resetMagFilterState() {
@@ -112,6 +138,7 @@ const char* SensorManager::getMagChipName() const {
     }
 }
 
+#ifndef HOST_TEST
 uint8_t SensorManager::readRegister(uint8_t deviceAddr, uint8_t regAddr) {
     Wire.beginTransmission(deviceAddr);
     Wire.write(regAddr);
@@ -171,9 +198,11 @@ void SensorManager::loadCalibration() {
 
     prefs.end();
 }
+#endif // !HOST_TEST
 
 void SensorManager::saveMagCalibration(const MagCalibration& cal) {
     mag_cal = cal;
+#ifndef HOST_TEST
     prefs.begin("sensors", false);
     prefs.putUInt("mag_ver", mag_cal.version);
     prefs.putBool("mag_valid", mag_cal.is_valid);
@@ -188,6 +217,7 @@ void SensorManager::saveMagCalibration(const MagCalibration& cal) {
     prefs.putFloat("decl", mag_cal.declination);
     prefs.putBool("auto_decl", mag_cal.auto_declination);
     prefs.end();
+#endif
 }
 
 void SensorManager::setPreviewMagOrientation(int mode, bool inv_z) {
@@ -198,31 +228,52 @@ void SensorManager::setPreviewMagOrientation(int mode, bool inv_z) {
 void SensorManager::saveOrientationMode(int mode, bool inv_z) {
     mag_cal.orientation_mode = mode;
     mag_cal.invert_z = inv_z;
+#ifndef HOST_TEST
     prefs.begin("sensors", false);
     prefs.putInt("orient", mag_cal.orientation_mode);
     prefs.putBool("inv_z", mag_cal.invert_z);
     prefs.end();
+#endif
 }
 
 void SensorManager::revertMagOrientation() {
+#ifndef HOST_TEST
     prefs.begin("sensors", true);
     mag_cal.orientation_mode = prefs.getInt("orient", 0);
     mag_cal.invert_z = prefs.getBool("inv_z", false);
     prefs.end();
+#endif
 }
 
 
 
-void SensorManager::setImuSwapXY(bool swap) { offsets.swap_xy = swap; prefs.begin("sensors", false); prefs.putBool("swap_xy", swap); prefs.end(); }
-void SensorManager::setImuInvX(bool inv) { offsets.inv_x = inv; prefs.begin("sensors", false); prefs.putBool("inv_x", inv); prefs.end(); }
-void SensorManager::setImuInvY(bool inv) { offsets.inv_y = inv; prefs.begin("sensors", false); prefs.putBool("inv_y", inv); prefs.end(); }
-void SensorManager::setImuInvZ(bool inv) { offsets.inv_z = inv; prefs.begin("sensors", false); prefs.putBool("inv_z", inv); prefs.end(); }
+void SensorManager::setImuSwapXY(bool swap) { offsets.swap_xy = swap; filt_init = false;
+#ifndef HOST_TEST
+    prefs.begin("sensors", false); prefs.putBool("swap_xy", swap); prefs.end();
+#endif
+}
+void SensorManager::setImuInvX(bool inv) { offsets.inv_x = inv; filt_init = false;
+#ifndef HOST_TEST
+    prefs.begin("sensors", false); prefs.putBool("inv_x", inv); prefs.end();
+#endif
+}
+void SensorManager::setImuInvY(bool inv) { offsets.inv_y = inv; filt_init = false;
+#ifndef HOST_TEST
+    prefs.begin("sensors", false); prefs.putBool("inv_y", inv); prefs.end();
+#endif
+}
+void SensorManager::setImuInvZ(bool inv) { offsets.inv_z = inv; filt_init = false;
+#ifndef HOST_TEST
+    prefs.begin("sensors", false); prefs.putBool("inv_z", inv); prefs.end();
+#endif
+}
 
 void SensorManager::setPreviewImuOrientation(bool swap_xy, bool inv_x, bool inv_y, bool inv_z) {
     offsets.swap_xy = swap_xy;
     offsets.inv_x = inv_x;
     offsets.inv_y = inv_y;
     offsets.inv_z = inv_z;
+    filt_init = false;
 }
 
 void SensorManager::saveImuOrientation(bool swap_xy, bool inv_x, bool inv_y, bool inv_z) {
@@ -230,24 +281,31 @@ void SensorManager::saveImuOrientation(bool swap_xy, bool inv_x, bool inv_y, boo
     offsets.inv_x = inv_x;
     offsets.inv_y = inv_y;
     offsets.inv_z = inv_z;
+    filt_init = false;
+#ifndef HOST_TEST
     prefs.begin("sensors", false);
     prefs.putBool("swap_xy", offsets.swap_xy);
     prefs.putBool("inv_x", offsets.inv_x);
     prefs.putBool("inv_y", offsets.inv_y);
     prefs.putBool("inv_z", offsets.inv_z);
     prefs.end();
+#endif
 }
 
 void SensorManager::revertImuOrientation() {
+#ifndef HOST_TEST
     prefs.begin("sensors", true);
     offsets.swap_xy = prefs.getBool("swap_xy", false);
     offsets.inv_x = prefs.getBool("inv_x", false);
     offsets.inv_y = prefs.getBool("inv_y", false);
     offsets.inv_z = prefs.getBool("inv_z", false);
     prefs.end();
+#endif
+    filt_init = false;
 }
 
 void SensorManager::calibrateAccel() {
+#ifndef HOST_TEST
     Serial.println("Calibrating Accel...");
     int32_t ax_sum = 0, ay_sum = 0, az_sum = 0;
     const int CAL_SAMPLES = 200;
@@ -273,23 +331,22 @@ void SensorManager::calibrateAccel() {
     prefs.putFloat("ab_y", offsets.accel_bias_y);
     prefs.putFloat("ab_z", offsets.accel_bias_z);
     prefs.end();
+#endif
 }
 
 void SensorManager::zeroLevel() {
+#ifndef HOST_TEST
     // Re-calibrate gyro bias while watch is resting on level surface
     calibrateGyro();
+#endif
 
-    // Current uncompensated euler angles (raw from madgwick)
-    // Performance Optimization: Use single-precision float math functions (atan2f/asinf) for hardware ESP32-S3 FPU acceleration
-    float raw_roll  = atan2f(q0*q1 + q2*q3, 0.5f - q1*q1 - q2*q2) * 57.29578f;
-    float sinp = -2.0f * (q1*q3 - q0*q2);
-    if (sinp > 1.0f) sinp = 1.0f;
-    else if (sinp < -1.0f) sinp = -1.0f;
-    float raw_pitch = asinf(sinp) * 57.29578f;
+    // Match the exact complementary filter frame used by computeEulerAngles()
+    offsets.roll_offset = filt_roll;
+    offsets.pitch_offset = filt_pitch;
+    orientation.roll = 0.0f;
+    orientation.pitch = 0.0f;
 
-    offsets.roll_offset = raw_roll;
-    offsets.pitch_offset = raw_pitch;
-
+#ifndef HOST_TEST
     prefs.begin("sensors", false);
     prefs.putFloat("gb_x", offsets.gyro_bias_x);
     prefs.putFloat("gb_y", offsets.gyro_bias_y);
@@ -297,6 +354,7 @@ void SensorManager::zeroLevel() {
     prefs.putFloat("p_off", offsets.pitch_offset);
     prefs.putFloat("r_off", offsets.roll_offset);
     prefs.end();
+#endif
 }
 
 void SensorManager::factoryResetCalibration() {
@@ -313,10 +371,12 @@ void SensorManager::factoryResetCalibration() {
     mag_cal.declination = 0.0f;
     mag_cal.auto_declination = false;
     yaw_initialized = false;
+    filt_init = false;
 
     saveMagCalibration(mag_cal);
 }
 
+#ifndef HOST_TEST
 void SensorManager::recoverI2CBus() {
     pinMode(I2C_SCL, OUTPUT);
     pinMode(I2C_SDA, INPUT_PULLUP);
@@ -333,6 +393,13 @@ void SensorManager::recoverI2CBus() {
 }
 
 bool SensorManager::probeMagnetometer() {
+    // Check if SDA is held low (bus lockup) before attempting probe; skip recovery spam on idle/empty bus
+    pinMode(I2C_SDA, INPUT_PULLUP);
+    pinMode(I2C_SCL, INPUT_PULLUP);
+    if (digitalRead(I2C_SDA) == LOW) {
+        recoverI2CBus();
+    }
+
     // 1. Try QMC5883P (0x2C)
     Wire.beginTransmission(QMC5883P_ADDR);
     if (Wire.endTransmission() == 0) {
@@ -342,6 +409,7 @@ bool SensorManager::probeMagnetometer() {
         delay(10);
         writeRegister(mag_i2c_addr, QMC5883P_MODE, 0xCF);   // Continuous, 200Hz, 8G, OSR=512
         mag_ok = true;
+        mag_auto_retry = true;
         resetMagFilterState();
         Serial.println("QMC5883P Magnetometer Ready at 0x2C.");
         return true;
@@ -358,6 +426,7 @@ bool SensorManager::probeMagnetometer() {
         delay(5);
         writeRegister(mag_i2c_addr, QMC5883L_CONFIG_1, 0x1D); // Continuous, 200Hz, 8G, OSR=512
         mag_ok = true;
+        mag_auto_retry = true;
         resetMagFilterState();
         Serial.println("QMC5883L Magnetometer Ready at 0x0D.");
         return true;
@@ -372,6 +441,7 @@ bool SensorManager::probeMagnetometer() {
         writeRegister(mag_i2c_addr, HMC5883L_CONFIG_B, 0x20); // Gain 1.3 Gauss
         writeRegister(mag_i2c_addr, HMC5883L_MODE, 0x00);     // Continuous measurement
         mag_ok = true;
+        mag_auto_retry = true;
         resetMagFilterState();
         Serial.println("HMC5883L Magnetometer Ready at 0x1E.");
         return true;
@@ -388,7 +458,27 @@ void SensorManager::begin() {
     Wire.setClock(400000); // 400kHz Fast mode
     Wire.setTimeOut(10);   // Strict 10ms timeout to prevent watch freezing on I2C fault
     Serial.println("Initializing Sensors...");
-    // BME280 Init & Verification
+
+    // On M5StickS3, initialize onboard BMI270 via M5.Imu FIRST so external Grove 0x68 devices (e.g. RTC) never shadow it
+    mpu_ok = false;
+    using_m5_imu = false;
+#if QWATCH_M5STICKS3
+    if (M5.Imu.isEnabled()) {
+        using_m5_imu = true;
+        mpu_ok = true;
+        // Landscape setRotation(1): BtnA/USB-C right (+X_m5), BtnB top (+Y_m5), +Z out.
+        // Align to Q-Watch body frame: +ax = 12h top (+Y_m5), +ay = 9h left (-X_m5), +az = out (+Z_m5).
+        M5.Imu.setAxisOrder(
+            m5::IMU_Class::axis_y_pos,
+            m5::IMU_Class::axis_x_neg,
+            m5::IMU_Class::axis_z_pos
+        );
+        Serial.println("Using M5StickS3 onboard BMI270 IMU via M5.Imu (Landscape R1).");
+        calibrateGyro();
+    }
+#endif
+
+    // BME280 Init & Verification on Grove I2C
     Wire.beginTransmission(0x76);
     if (Wire.endTransmission() == 0) {
         if (verifyBmeChip()) {
@@ -406,71 +496,59 @@ void SensorManager::begin() {
         Serial.println("BME280 not detected at 0x76.");
     }
 
-    // MPU-6500 / MPU-9250 / MPU-6050 Init
-    uint8_t mpu_addrs[] = {MPU6500_ADDR_PRIMARY, MPU6500_ADDR_SECONDARY};
-    mpu_ok = false;
-    for (uint8_t addr : mpu_addrs) {
-        Wire.beginTransmission(addr);
-        if (Wire.endTransmission() == 0) {
-            mpu_i2c_addr = addr;
-            mpu_ok = true;
-            break;
+    // Fallback external MPU-6500 / MPU-9250 / MPU-6050 Init if onboard IMU was unavailable
+    if (!mpu_ok) {
+        uint8_t mpu_addrs[] = {MPU6500_ADDR_PRIMARY, MPU6500_ADDR_SECONDARY};
+        for (uint8_t addr : mpu_addrs) {
+            Wire.beginTransmission(addr);
+            if (Wire.endTransmission() == 0) {
+                mpu_i2c_addr = addr;
+                mpu_ok = true;
+                break;
+            }
         }
-    }
 
-    if (mpu_ok) {
-        // Reset device
-        writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_1, 0x80);
-        delay(30);
+        if (mpu_ok) {
+            // Reset device
+            writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_1, 0x80);
+            delay(30);
 
-        // Wake and auto-select optimal clock source (PLL with gyro reference)
-        writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_1, 0x01);
-        delay(10);
-        writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_2, 0x00); // Enable all 6 axes
+            // Wake and auto-select optimal clock source (PLL with gyro reference)
+            writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_1, 0x01);
+            delay(10);
+            writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_2, 0x00); // Enable all 6 axes
 
-        // Hardware DLPF: Gyro 42Hz filter (delay 4.8ms, 1kHz Fs, DLPF_CFG = 3, 42 Hz)
-        writeRegister(mpu_i2c_addr, MPU6500_CONFIG, 0x03);
+            // Hardware DLPF: Gyro 42Hz filter (delay 4.8ms, 1kHz Fs, DLPF_CFG = 3, 42 Hz)
+            writeRegister(mpu_i2c_addr, MPU6500_CONFIG, 0x03);
 
-        // Hardware DLPF: Accel 44.8Hz filter (delay 4.88ms, 1kHz Fs, A_DLPF_CFG = 3, 44.8 Hz)
-        writeRegister(mpu_i2c_addr, MPU6500_ACCEL_CONFIG_2, 0x03);
+            // Hardware DLPF: Accel 44.8Hz filter (delay 4.88ms, 1kHz Fs, A_DLPF_CFG = 3, 44.8 Hz)
+            writeRegister(mpu_i2c_addr, MPU6500_ACCEL_CONFIG_2, 0x03);
 
-        // Sample Rate Divider: 1000Hz / (1 + 4) = 200 Hz
-        writeRegister(mpu_i2c_addr, MPU6500_SMPLRT_DIV, 0x04);
+            // Sample Rate Divider: 1000Hz / (1 + 4) = 200 Hz
+            writeRegister(mpu_i2c_addr, MPU6500_SMPLRT_DIV, 0x04);
 
-        // Ranges: Gyro ±2000 dps (0x18), Accel ±8g (0x10)
-        writeRegister(mpu_i2c_addr, MPU6500_GYRO_CONFIG, 0x18);
-        writeRegister(mpu_i2c_addr, MPU6500_ACCEL_CONFIG, 0x10);
+            // Ranges: Gyro ±2000 dps (0x18), Accel ±8g (0x10)
+            writeRegister(mpu_i2c_addr, MPU6500_GYRO_CONFIG, 0x18);
+            writeRegister(mpu_i2c_addr, MPU6500_ACCEL_CONFIG, 0x10);
 
-        uint8_t who = readRegister(mpu_i2c_addr, MPU6500_WHO_AM_I);
-        Serial.printf("MPU Ready at 0x%02X (WHO_AM_I: 0x%02X, 42Hz DLPF enabled).\n", mpu_i2c_addr, who);
+            uint8_t who = readRegister(mpu_i2c_addr, MPU6500_WHO_AM_I);
+            Serial.printf("MPU Ready at 0x%02X (WHO_AM_I: 0x%02X, 42Hz DLPF enabled).\n", mpu_i2c_addr, who);
 
-        // Perform Gyro Zero-Rate Calibration
-        calibrateGyro();
-    } else {
-#if QWATCH_M5STICKS3
-        if (M5.Imu.isEnabled()) {
-            using_m5_imu = true;
-            mpu_ok = true;
-            Serial.println("Using M5StickS3 onboard BMI270 IMU via M5.Imu.");
+            // Perform Gyro Zero-Rate Calibration
             calibrateGyro();
         } else {
-            Serial.println("MPU not detected on I2C and M5.Imu not enabled.");
+            Serial.println("No IMU detected.");
         }
-#else
-        Serial.println("MPU not detected on 0x68 or 0x69.");
-#endif
     }
 
     // 30ms power stabilization delay for magnetometer oscillator & charge pump
     delay(30);
 
     // Magnetometer Multi-Chip Auto-Detection (QMC5883P: 0x2C, QMC5883L: 0x0D, HMC5883L: 0x1E)
+    // Stop automatic 4s empty-bus polling if initial boot probe finds nothing (re-enabled only on manual Probe)
+    mag_auto_retry = false;
     if (!probeMagnetometer()) {
-        recoverI2CBus();
-        delay(10);
-        if (!probeMagnetometer()) {
-            Serial.println("No Magnetometer detected at 0x2C, 0x0D, or 0x1E.");
-        }
+        Serial.println("No Magnetometer detected at 0x2C, 0x0D, or 0x1E (auto-poll disabled).");
     }
 }
 
@@ -505,12 +583,20 @@ bool SensorManager::verifyBmeChip() {
 void SensorManager::readBme() {
     if (!bme_ok) return;
 
-    env_data.temperature = bme.readTemperature() + temp_offset;
-    env_data.humidity = bme.readHumidity();
-    env_data.pressure = bme.readPressure() / 100.0F;
+    float t = bme.readTemperature();
+    float h = bme.readHumidity();
+    float p = bme.readPressure() / 100.0F;
+    if (isnan(t) || isnan(h) || isnan(p) || p <= 0.0f) {
+        return;
+    }
+
+    env_data.temperature = t + temp_offset;
+    env_data.humidity = h;
+    env_data.pressure = p;
 
     if (height_state == BmeHeightState::MEASURING || height_state == BmeHeightState::PAUSED) {
-        env_data.altitude = bme.readAltitude(reference_pressure);
+        float alt = bme.readAltitude(reference_pressure);
+        if (!isnan(alt)) env_data.altitude = alt;
     } else {
         env_data.altitude = 0.0f;
     }
@@ -637,17 +723,18 @@ void SensorManager::readMpu() {
     if (!mpu_ok) return;
 #if QWATCH_M5STICKS3
     if (using_m5_imu) {
+        M5.Imu.update();
         float fx = 0.0f, fy = 0.0f, fz = 1.0f;
         float fgx = 0.0f, fgy = 0.0f, fgz = 0.0f;
         M5.Imu.getAccel(&fx, &fy, &fz);
         M5.Imu.getGyro(&fgx, &fgy, &fgz);
 
-        int16_t in_ax = static_cast<int16_t>(fx * 4096.0f);
-        int16_t in_ay = static_cast<int16_t>(fy * 4096.0f);
-        int16_t in_az = static_cast<int16_t>(fz * 4096.0f);
-        int16_t in_gx = static_cast<int16_t>(fgx * 16.4f);
-        int16_t in_gy = static_cast<int16_t>(fgy * 16.4f);
-        int16_t in_gz = static_cast<int16_t>(fgz * 16.4f);
+        int16_t in_ax = scaleClampI16(fx * 4096.0f);
+        int16_t in_ay = scaleClampI16(fy * 4096.0f);
+        int16_t in_az = scaleClampI16(fz * 4096.0f);
+        int16_t in_gx = scaleClampI16(fgx * 16.4f);
+        int16_t in_gy = scaleClampI16(fgy * 16.4f);
+        int16_t in_gz = scaleClampI16(fgz * 16.4f);
 
         if (imu_filter_enabled) {
             __attribute__((aligned(16))) int16_t raw_vec[8] = {
@@ -774,6 +861,11 @@ void SensorManager::readMag() {
         return;
     }
 
+    filterAndStoreMagSample(in_mx, in_my, in_mz);
+}
+#endif // !HOST_TEST
+
+void SensorManager::filterAndStoreMagSample(int16_t in_mx, int16_t in_my, int16_t in_mz) {
     // Median helper
     auto calc_median3 = [](int16_t a, int16_t b, int16_t c) -> int16_t {
         if (a > b) {
@@ -1060,15 +1152,24 @@ void SensorManager::updateMadgwick(float dt) {
     }
 }
 
-void SensorManager::computeEulerAngles() {
+void SensorManager::computeEulerAngles(float dt_override, uint64_t now_us_override) {
     // 1. High-precision Microsecond Delta-T Calculation
-    uint64_t now_us = micros();
     float dt = 0.01f;
-    if (last_fusion_micros > 0 && now_us > last_fusion_micros) {
-        dt = (float)(now_us - last_fusion_micros) / 1000000.0f;
-        if (dt <= 0.0001f || dt > 0.1f) dt = 0.01f; // Sanity check
+    if (dt_override > 0.0f) {
+        dt = dt_override;
+        last_fusion_micros = now_us_override;
+    } else {
+#ifndef HOST_TEST
+        uint64_t now_us = micros();
+        if (last_fusion_micros > 0 && now_us > last_fusion_micros) {
+            dt = (float)(now_us - last_fusion_micros) / 1000000.0f;
+            if (dt <= 0.0001f || dt > 0.1f) dt = 0.01f; // Sanity check
+        }
+        last_fusion_micros = now_us;
+#else
+        (void)now_us_override;
+#endif
     }
-    last_fusion_micros = now_us;
 
     // 2. Continuous Stationary Gyro Zero-Drift Auto-Zeroing
     float gx = cal_data.gx; // in deg/s
@@ -1087,9 +1188,9 @@ void SensorManager::computeEulerAngles() {
         stat_gyro_sum_z += (float)raw_data.gz;
         stat_sample_count++;
         if (stat_sample_count >= 50) { // ~500ms resting still
-            offsets.gyro_bias_x = (int16_t)(stat_gyro_sum_x / 50.0f);
-            offsets.gyro_bias_y = (int16_t)(stat_gyro_sum_y / 50.0f);
-            offsets.gyro_bias_z = (int16_t)(stat_gyro_sum_z / 50.0f);
+            offsets.gyro_bias_x = stat_gyro_sum_x / 50.0f;
+            offsets.gyro_bias_y = stat_gyro_sum_y / 50.0f;
+            offsets.gyro_bias_z = stat_gyro_sum_z / 50.0f;
             stat_sample_count = 0;
             stat_gyro_sum_x = stat_gyro_sum_y = stat_gyro_sum_z = 0.0f;
         }
@@ -1103,15 +1204,14 @@ void SensorManager::computeEulerAngles() {
     float accel_roll  = atan2f(ay, az) * 57.29578f;
 
     // Initialize filtered state on first frame
-    static bool filt_init = false;
     if (!filt_init) {
         filt_pitch = accel_pitch;
         filt_roll = accel_roll;
         filt_init = true;
     }
 
-    // Gyro rate integration (Body angular rates mapped to Pitch & Roll rates)
-    filt_pitch += gy * dt;
+    // Gyro rate integration (Right-handed body frame: +ax=12h, +ay=9h, +az=Out -> +pitch tilts 12h up via -gy)
+    filt_pitch -= gy * dt;
     filt_roll  += gx * dt;
 
     // 4. Adaptive Complementary Filter with Acceleration Sanity Masking
@@ -1211,6 +1311,7 @@ void SensorManager::computeEulerAngles() {
     }
 }
 
+#ifndef HOST_TEST
 void SensorManager::startMagCalibration() {
     cal_state = MagCalState::SWEEPING;
     cal_start_time = millis();
@@ -1307,7 +1408,7 @@ void SensorManager::loop() {
             last_mag_update = now;
         }
 
-        if (!mag_ok && (now - last_mag_probe_retry >= 4000)) {
+        if (!mag_ok && mag_auto_retry && (now - last_mag_probe_retry >= 4000)) {
             last_mag_probe_retry = now;
             probeMagnetometer();
         }
@@ -1330,10 +1431,13 @@ void SensorManager::loop() {
     }
 }
 
+#endif // !HOST_TEST
+
 OrientationData SensorManager::getOrientation() const {
     return orientation;
 }
 
+#ifndef HOST_TEST
 void SensorManager::setupMpuInterrupt() {
     if (!mpu_ok) return;
     // Configure INT pin: Active Low (bit 7 = 1), Open Drain (bit 6 = 1), Latch until cleared (bit 5 = 1), Clear on any read (bit 4 = 1)
@@ -1455,7 +1559,9 @@ void SensorManager::wakeFromSleep() {
     }
 
     sensors_sleeping = false;
+    filt_init = false;
     memset(imu_filtered_vec, 0, sizeof(imu_filtered_vec));
+    last_fusion_micros = micros();
     last_fusion_update = millis();
     last_mag_update = millis();
     last_bme_update = millis();
@@ -1494,3 +1600,24 @@ void SensorManager::setGyroActive(bool active) {
 
     writeRegister(mpu_i2c_addr, MPU6500_PWR_MGMT_2, gyro_active ? 0x00 : 0x07);
 }
+#endif // !HOST_TEST
+
+#ifdef HOST_TEST
+void SensorManager::processRawSampleForTest(int16_t ax, int16_t ay, int16_t az,
+                                            int16_t gx, int16_t gy, int16_t gz,
+                                            float dt_sec, uint64_t now_us) {
+    raw_data.ax = ax;
+    raw_data.ay = ay;
+    raw_data.az = az;
+    raw_data.gx = gx;
+    raw_data.gy = gy;
+    raw_data.gz = gz;
+    applyCalibrationAndMapping();
+    updateMadgwick(dt_sec);
+    computeEulerAngles(dt_sec, now_us);
+}
+
+void SensorManager::filterMagSampleForTest(int16_t mx, int16_t my, int16_t mz) {
+    filterAndStoreMagSample(mx, my, mz);
+}
+#endif

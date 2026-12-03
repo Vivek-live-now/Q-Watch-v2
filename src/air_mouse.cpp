@@ -553,10 +553,18 @@ void AirMouseManager::loop() {
     CalibratedSensorData cal = sensors.getCalData();
 
     // Raw calibrated gyro values minus recenter offset
+#if QWATCH_M5STICKS3
+    // M5StickS3 Landscape R1 (+X=12h top, +Y=9h left, +Z=out):
+    // Roll around +X (gx) -> horizontal pointer, Pitch around +Y (gy) -> vertical pointer, Yaw around +Z (-gz) -> horizontal pointer
+    float roll = cal.gx - offset_gx;
+    float pitch = cal.gy - offset_gy;
+    float yaw = -(cal.gz - offset_gz);
+#else
     // Watch frame: Gyro Y -> roll, Gyro X -> pitch/tilt, Gyro Z -> yaw
     float roll = cal.gy - offset_gy;
     float pitch = cal.gx - offset_gx;
     float yaw = -(cal.gz - offset_gz);
+#endif
 
     // Combined yaw and roll for intuitive horizontal pointing
     float raw_gx = combined_yaw_roll ? (roll + yaw) : roll;

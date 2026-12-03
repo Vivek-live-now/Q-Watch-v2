@@ -1,6 +1,10 @@
 #include "wireframe_3d.h"
 #include "sensors.h"
+#ifndef HOST_TEST
 #include <Arduino.h>
+#else
+extern uint32_t millis();
+#endif
 #include <string.h>
 
 Wireframe3D wireframe3d;
@@ -15,6 +19,7 @@ Wireframe3D::Wireframe3D()
       vertex_count(0),
       edge_count(0),
       last_frame_time_ms(0),
+      first_frame_rendered(false),
       render_time_us(0),
       current_fps(50.0f) {
     memset(model_vertices, 0, sizeof(model_vertices));
@@ -26,6 +31,7 @@ Wireframe3D::Wireframe3D()
 void Wireframe3D::begin() {
     loadModelGeometry(current_model);
     last_frame_time_ms = millis();
+    first_frame_rendered = false;
 }
 
 const char* Wireframe3D::getModelName(WireframeModel model) const {
@@ -175,13 +181,12 @@ void Wireframe3D::loadModelGeometry(WireframeModel model) {
     }
 }
 
-void Wireframe3D::update() {
-    uint32_t now = millis();
-    uint32_t dt_ms = now - last_frame_time_ms;
+void Wireframe3D::stepUpdate(uint32_t now_ms, uint32_t dt_ms) {
+    last_frame_time_ms = now_ms;
+    first_frame_rendered = true;
     if (dt_ms > 0) {
-        last_frame_time_ms = now;
         float inst_fps = 1000.0f / (float)dt_ms;
-        // Smooth FPS calculation
+        if (inst_fps > 120.0f) inst_fps = 120.0f;
         current_fps = current_fps * 0.9f + inst_fps * 0.1f;
     }
 
@@ -191,17 +196,41 @@ void Wireframe3D::update() {
         angle_roll = (int16_t)o.roll;
         angle_yaw = (int16_t)o.yaw;
     } else {
-        // Auto-spin with distinct 3-axis angular rates
+        // Auto-spin with distinct 3-axis angular rates (~50Hz throttled -> 100/150/50 deg/s)
         angle_pitch = (angle_pitch + 2) % 360;
         angle_roll = (angle_roll + 3) % 360;
         angle_yaw = (angle_yaw + 1) % 360;
     }
 
-    // Benchmark SIMD 3D transformation & perspective projection
+#ifndef HOST_TEST
     uint32_t t0 = micros();
+#endif
 
     simd_compute_rotation_matrix_q14(rot_matrix_q14, angle_pitch, angle_roll, angle_yaw);
     simd_transform_3d_vertices(projected_vertices, model_vertices, vertex_count, rot_matrix_q14, 110, 64, 32);
 
+#ifndef HOST_TEST
     render_time_us = (uint16_t)(micros() - t0);
+#else
+    render_time_us = 18;
+#endif
 }
+
+void Wireframe3D::update() {
+    uint32_t now = millis();
+    uint32_t dt_ms = now - last_frame_time_ms;
+    if (first_frame_rendered && dt_ms < 20) {
+        return;
+    }
+    stepUpdate(now, dt_ms);
+}
+
+#ifdef HOST_TEST
+void Wireframe3D::updateForTest(uint32_t now_ms) {
+    uint32_t dt_ms = now_ms - last_frame_time_ms;
+    if (first_frame_rendered && dt_ms < 20) {
+        return;
+    }
+    stepUpdate(now_ms, dt_ms);
+}
+#endif

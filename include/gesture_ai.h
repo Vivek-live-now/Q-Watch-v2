@@ -40,6 +40,9 @@ public:
 
     void begin();
     void update(float ax, float ay, float az, float gx, float gy, float gz, float pitch, float roll);
+#ifdef HOST_TEST
+    void updateForTest(float ax, float ay, float az, float gx, float gy, float gz, float pitch, float roll, uint32_t now_ms);
+#endif
 
     // Master Switch
     bool isEnabled() const { return enabled; }
@@ -82,7 +85,7 @@ public:
 
 private:
     void extractFeatures(int8_t* out_features);
-    void classifyAndDispatch();
+    void classifyAndDispatch(uint32_t now_ms);
 
     bool enabled;
     GestureSensitivity sensitivity;

@@ -1,10 +1,15 @@
 #include "gesture_ai.h"
 #include "settings_data.h"
+#ifndef HOST_TEST
 #include "ui_core.h"
 #include "power_manager.h"
 #include "led_manager.h"
 #include "sound_manager.h"
+#include "display.h"
 #include <Arduino.h>
+#else
+extern uint32_t millis();
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -18,24 +23,24 @@ GestureAI gestureAi;
 // 3: SHAKE
 // 4: RAISE_WAKE
 static const ALIGNED16 int8_t s_gesture_weights[5 * 16] = {
-    // Class 0: NONE / IDLE (Resting stability)
-    0,  0,  1, -1,  2, -1,  0,  1, -2,  1,  0, -1,  1, -2,  0,  1,
-    // Class 1: WRIST_FLICK (Angular momentum & jerk)
-    2, -1,  3,  0, -2,  1,  4, -3,  1,  2, -1,  0,  3, -2,  1,  0,
-    // Class 2: DOUBLE_TAP (Sharp high-frequency Z-axis impulse spikes)
-    -3,  2, -1,  1,  4, -2,  0,  2, -1, -3,  2,  1, -1,  3, -2,  1,
-    // Class 3: SHAKE (High frequency multi-axis oscillation & zero crossings)
-    1,  4, -2, -3,  1,  0, -1,  2,  3,  1, -2,  4, -1,  0,  2, -1,
-    // Class 4: RAISE_WAKE (Smooth pitch transition toward viewing angle)
-    -1,  1,  3, -1,  0,  2, -1,  2,  4, -2,  1,  0,  1, -2,  5, -3
+    // Class 0: NONE / IDLE (Dominates when dynamic features are near zero, independent of static gravity angle)
+    0,  0,  0, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2,  0, -2,
+    // Class 1: WRIST_FLICK (Angular momentum & lateral range, low zero-crossings / tap spike / pitch ramp)
+    0,  0,  0,  0,  0,  0,  2,  2,  0,  4,  3,  4,  1, -2, -3, -3,
+    // Class 2: DOUBLE_TAP (Sharp high-frequency Z-axis impulse spike, low sustained gyro rotation)
+    0,  0,  0, -1, -1,  3, -1, -1,  4, -2, -2, -2,  2,  6, -1, -2,
+    // Class 3: SHAKE (High-frequency multi-axis oscillation, jerk & zero crossings)
+    0,  0,  0,  3,  3,  1,  3,  3,  1, -1, -1, -1,  4, -1, -1,  7,
+    // Class 4: RAISE_WAKE (Smooth positive pitch transition toward viewing angle, low jerk/tap)
+    2,  0,  1,  0,  0,  0,  0,  0,  0,  0,  2,  0, -2, -3, 10, -3
 };
 
 static const int32_t s_gesture_bias[5] = {
-    -50,  // Class 0: IDLE
-    150,  // Class 1: WRIST_FLICK
-    -300, // Class 2: DOUBLE_TAP
-    420,  // Class 3: SHAKE
-    200   // Class 4: RAISE_WAKE
+    600,  // Class 0: IDLE
+   -240,  // Class 1: WRIST_FLICK
+   -220,  // Class 2: DOUBLE_TAP
+   -420,  // Class 3: SHAKE
+   -260   // Class 4: RAISE_WAKE
 };
 
 GestureAI::GestureAI()
@@ -225,10 +230,41 @@ const char* GestureAI::getActionName(GestureAction a) const {
 void GestureAI::triggerSimulatedGesture(GestureType g) {
     last_gesture = g;
     last_confidence = 94;
-    last_trigger_ms = millis();
+    uint32_t now = millis();
+    last_trigger_ms = now;
     inference_count++;
-    classifyAndDispatch();
+    classifyAndDispatch(now);
 }
+
+#ifdef HOST_TEST
+void GestureAI::updateForTest(float ax, float ay, float az, float gx, float gy, float gz, float pitch, float roll, uint32_t now_ms) {
+    curr_ax = ax; curr_ay = ay; curr_az = az;
+
+    ring_ax[ring_idx] = ax;
+    ring_ay[ring_idx] = ay;
+    ring_az[ring_idx] = az;
+    ring_gx[ring_idx] = gx;
+    ring_gy[ring_idx] = gy;
+    ring_gz[ring_idx] = gz;
+    ring_pitch[ring_idx] = pitch;
+
+    ring_idx = (ring_idx + 1) % WINDOW_SIZE;
+    if (sample_count < WINDOW_SIZE) sample_count++;
+
+    if (!enabled) return;
+    if (now_ms - last_update_ms < 20 || sample_count < WINDOW_SIZE) {
+        return;
+    }
+    last_update_ms = now_ms;
+
+    extractFeatures(last_features);
+    simd_nn_dense_layer_int8(last_features, s_gesture_weights, s_gesture_bias, last_logits, 16, 5);
+    last_latency_us = 25;
+    inference_count++;
+
+    classifyAndDispatch(now_ms);
+}
+#endif
 
 void GestureAI::update(float ax, float ay, float az, float gx, float gy, float gz, float pitch, float roll) {
     curr_ax = ax; curr_ay = ay; curr_az = az;
@@ -254,17 +290,22 @@ void GestureAI::update(float ax, float ay, float az, float gx, float gy, float g
     }
     last_update_ms = now;
 
-    // Measure SIMD inference latency in microseconds
+#ifndef HOST_TEST
     uint32_t t_start = micros();
+#endif
 
     extractFeatures(last_features);
     simd_nn_dense_layer_int8(last_features, s_gesture_weights, s_gesture_bias, last_logits, 16, 5);
 
+#ifndef HOST_TEST
     last_latency_us = micros() - t_start;
     if (last_latency_us == 0) last_latency_us = 1;
+#else
+    last_latency_us = 25;
+#endif
     inference_count++;
 
-    classifyAndDispatch();
+    classifyAndDispatch(now);
 }
 
 void GestureAI::extractFeatures(int8_t* out_features) {
@@ -277,7 +318,9 @@ void GestureAI::extractFeatures(int8_t* out_features) {
     float max_tap_diff = 0.0f;
     int zero_crossings = 0;
 
-    for (size_t i = 0; i < WINDOW_SIZE; i++) {
+    // Traverse chronologically from oldest sample (ring_idx) to newest sample so diffs never cross the wrap boundary
+    for (size_t k = 0; k < WINDOW_SIZE; k++) {
+        size_t i = (ring_idx + k) % WINDOW_SIZE;
         float x = ring_ax[i];
         float y = ring_ay[i];
         float z = ring_az[i];
@@ -294,15 +337,13 @@ void GestureAI::extractFeatures(int8_t* out_features) {
         if (z < min_az) min_az = z;
         if (z > max_az) max_az = z;
 
-        if (i > 0) {
-            float dx = ring_ax[i] - ring_ax[i - 1];
-            float dy = ring_ay[i] - ring_ay[i - 1];
-            float dz = ring_az[i] - ring_az[i - 1];
+        if (k > 0) {
+            size_t prev_i = (ring_idx + k - 1) % WINDOW_SIZE;
+            float dx = x - ring_ax[prev_i];
+            float dy = y - ring_ay[prev_i];
+            float dz = z - ring_az[prev_i];
             jerk_acc += fabsf(dx) + fabsf(dy) + fabsf(dz);
             if (fabsf(dz) > max_tap_diff) max_tap_diff = fabsf(dz);
-            if ((ring_ax[i] >= 0 && ring_ax[i - 1] < 0) || (ring_ax[i] < 0 && ring_ax[i - 1] >= 0)) {
-                zero_crossings++;
-            }
         }
     }
 
@@ -311,10 +352,22 @@ void GestureAI::extractFeatures(int8_t* out_features) {
     float mean_az = sum_az / WINDOW_SIZE;
 
     float var_ax = 0, var_ay = 0, var_az = 0;
-    for (size_t i = 0; i < WINDOW_SIZE; i++) {
-        var_ax += (ring_ax[i] - mean_ax) * (ring_ax[i] - mean_ax);
+    int prev_sign = 0;
+    for (size_t k = 0; k < WINDOW_SIZE; k++) {
+        size_t i = (ring_idx + k) % WINDOW_SIZE;
+        float cx = ring_ax[i] - mean_ax;
+        var_ax += cx * cx;
         var_ay += (ring_ay[i] - mean_ay) * (ring_ay[i] - mean_ay);
         var_az += (ring_az[i] - mean_az) * (ring_az[i] - mean_az);
+
+        // Mean-centered zero-crossing count with 0.08g hysteresis rejects resting noise at any static tilt
+        if (cx > 0.08f) {
+            if (prev_sign < 0) zero_crossings++;
+            prev_sign = 1;
+        } else if (cx < -0.08f) {
+            if (prev_sign > 0) zero_crossings++;
+            prev_sign = -1;
+        }
     }
 
     size_t oldest_idx = ring_idx;
@@ -346,7 +399,7 @@ void GestureAI::extractFeatures(int8_t* out_features) {
     out_features[15] = clamp_int8(zero_crossings * 16);
 }
 
-void GestureAI::classifyAndDispatch() {
+void GestureAI::classifyAndDispatch(uint32_t now_ms) {
     // Find class with highest activation
     int8_t max_logit = 0;
     size_t best_class = 0;
@@ -386,20 +439,25 @@ void GestureAI::classifyAndDispatch() {
     }
 
     // Refractory period: avoid rapid duplicate triggers (450ms debounce)
-    uint32_t now = millis();
-    if (now - last_trigger_ms < 450) {
+    if (now_ms - last_trigger_ms < 450) {
         return;
     }
-    last_trigger_ms = now;
+    last_trigger_ms = now_ms;
     last_gesture = detected;
 
     // Execute configured action
     GestureAction act = getGestureAction(detected);
     if (act == GestureAction::ACTION_NONE) return;
 
+#ifndef HOST_TEST
     if (act == GestureAction::ACTION_WAKE_SCREEN) {
         powerManager.boostCpuFrequency(240);
-        ui.resetActivityTimer();
+        if (ui.isDisplayOff() || displayManager.isDim()) {
+            displayManager.setDim(false);
+            ui.wakeDisplay();
+        } else {
+            ui.resetActivityTimer();
+        }
         soundManager.playNotification();
     } else if (act == GestureAction::ACTION_TOGGLE_TORCH) {
         ledManager.setMasterSwitch(!ledManager.isMasterSwitchOn());
@@ -411,4 +469,5 @@ void GestureAI::classifyAndDispatch() {
     } else {
         ui.dispatchGestureAction(act);
     }
+#endif
 }

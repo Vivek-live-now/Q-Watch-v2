@@ -67,6 +67,7 @@ void setup() {
 
 #if QWATCH_M5STICKS3
   auto m5_cfg = M5.config();
+  m5_cfg.fallback_board = m5::board_t::board_M5StickS3;
   m5_cfg.internal_imu = true;
   m5_cfg.internal_rtc = true;
   m5_cfg.internal_spk = true;
@@ -119,8 +120,19 @@ void setup() {
   btnManager.begin();
   ui.begin();
   battery.begin();
+#if QWATCH_M5STICKS3
+  if (!s_safe_mode_active) {
+    M5.Power.setExtOutput(true);
+    delay(20);
+  }
+#endif
   sensors.begin();
   max30102Manager.begin();
+#if QWATCH_M5STICKS3
+  if (!sensors.isBmeOk() && !sensors.isMagOk() && !max30102Manager.isAvailable()) {
+    M5.Power.setExtOutput(false);
+  }
+#endif
   ledManager.begin();
   soundManager.begin();
   vibrationManager.begin();

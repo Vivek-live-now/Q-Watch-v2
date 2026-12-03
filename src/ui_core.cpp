@@ -175,9 +175,18 @@ void UICore::performSilentDeepSleepWake() {
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
     SettingsData& s = settingsManager.get();
     if (s.auto_record_enabled) {
+#if QWATCH_M5STICKS3
+        M5.Power.setExtOutput(true);
+        delay(20);
+#endif
         sensors.begin();
         max30102Manager.begin();
         performSilentBackgroundRecording();
+#if QWATCH_M5STICKS3
+        if (!sensors.isBmeOk() && !sensors.isMagOk() && !max30102Manager.isAvailable()) {
+            M5.Power.setExtOutput(false);
+        }
+#endif
     }
 
     // Check if user pressed any button during background sampling
@@ -2542,6 +2551,11 @@ void UICore::handleHealthInput() {
                 if (max30102Manager.retryInit()) {
                     showToast("[MAX30102 CONNECTED]", 1200);
                 } else {
+#if QWATCH_M5STICKS3
+                    if (!sensors.isBmeOk() && !sensors.isMagOk()) {
+                        M5.Power.setExtOutput(false);
+                    }
+#endif
                     showToast("[PROBE FAILED: NACK]", 1200);
                 }
             } else {
@@ -4008,10 +4022,19 @@ void UICore::handleCompassInput() {
     } else if (compass_state == CompassState::CAL_TELEMETRY) {
         if (ok_evt == BTN_EVT_SHORT_PRESS) {
             if (!sensors.isMagOk()) {
+#if QWATCH_M5STICKS3
+                M5.Power.setExtOutput(true);
+                delay(20);
+#endif
                 if (sensors.probeMagnetometer()) {
                     showToast("MAG CONNECTED");
                     soundManager.playNavSelect();
                 } else {
+#if QWATCH_M5STICKS3
+                    if (!sensors.isBmeOk() && !max30102Manager.isAvailable()) {
+                        M5.Power.setExtOutput(false);
+                    }
+#endif
                     showToast("PROBE FAILED");
                     soundManager.playNavBack();
                 }

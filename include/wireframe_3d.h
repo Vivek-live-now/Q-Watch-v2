@@ -33,6 +33,9 @@ public:
 
     void begin();
     void update();
+#ifdef HOST_TEST
+    void updateForTest(uint32_t now_ms);
+#endif
 
     // Model selection
     void nextModel();
@@ -83,8 +86,10 @@ private:
     ALIGNED16 int16_t rot_matrix_q14[9];
 
     uint32_t last_frame_time_ms;
+    bool first_frame_rendered;
     uint16_t render_time_us;
     float current_fps;
+    void stepUpdate(uint32_t now_ms, uint32_t dt_ms);
 };
 
 extern Wireframe3D wireframe3d;

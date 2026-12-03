@@ -1,10 +1,15 @@
 #ifndef SENSORS_H
 #define SENSORS_H
 
+#ifdef ARDUINO
 #include <Arduino.h>
 #include <Wire.h>
 #include <Preferences.h>
 #include <Adafruit_BME280.h>
+#else
+#include <stdint.h>
+#include <stddef.h>
+#endif
 
 
 struct BMEHistoryEntry {
@@ -175,6 +180,14 @@ public:
     bool probeMagnetometer();
     void recoverI2CBus();
     void resetMagFilterState();
+    static int16_t scaleClampI16(float scaled_val);
+#ifdef HOST_TEST
+    void processRawSampleForTest(int16_t ax, int16_t ay, int16_t az,
+                                 int16_t gx, int16_t gy, int16_t gz,
+                                 float dt_sec, uint64_t now_us);
+    void setMagOkForTest(bool ok) { mag_ok = ok; mag_auto_retry = ok; }
+    void filterMagSampleForTest(int16_t mx, int16_t my, int16_t mz);
+#endif
 
     // For Telemetry
     RawSensorData getRawData() const { return raw_data; }
@@ -242,8 +255,11 @@ private:
 
     uint32_t last_mag_probe_retry;
     uint8_t mag_error_count;
+    bool mag_auto_retry;
 
+#ifdef ARDUINO
     Adafruit_BME280 bme;
+#endif
     EnvironmentData env_data;
     float reference_pressure;
     float temp_offset;
@@ -257,6 +273,7 @@ private:
 
 
     uint64_t last_fusion_micros;
+    bool filt_init;
     float filt_pitch;
     float filt_roll;
     uint32_t stat_sample_count;
@@ -279,7 +296,9 @@ private:
     int16_t min_x, max_x, min_y, max_y, min_z, max_z;
     MagCalibration pending_cal;
 
+#ifdef ARDUINO
     Preferences prefs;
+#endif
     void loadCalibration();
 
     // Madgwick filter state
@@ -290,9 +309,10 @@ private:
 
     void readMpu();
     void readMag();
+    void filterAndStoreMagSample(int16_t in_mx, int16_t in_my, int16_t in_mz);
     void applyCalibrationAndMapping();
     void updateMadgwick(float dt);
-    void computeEulerAngles();
+    void computeEulerAngles(float dt_override = -1.0f, uint64_t now_us_override = 0);
 };
 
 extern SensorManager sensors;

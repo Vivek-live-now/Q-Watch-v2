@@ -5,6 +5,9 @@
 #include "clock.h"
 #include "simd_accel.h"
 #include <Wire.h>
+#if QWATCH_M5STICKS3
+#include <M5Unified.h>
+#endif
 
 MAX30102Manager max30102Manager;
 
@@ -42,29 +45,30 @@ MAX30102Manager::MAX30102Manager() :
 }
 
 void MAX30102Manager::begin() {
-    Wire.begin(I2C_SDA, I2C_SCL);
-    Wire.setClock(400000);
-    Wire.setTimeOut(10);
-
-    // Direct probe of 0x57 address
+    // Probe 0x57 first on already-configured Grove Wire bus to avoid SparkFun begin() resetting Wire pins on empty bus
     Wire.beginTransmission(0x57);
     bool ack_57 = (Wire.endTransmission() == 0);
+    if (!ack_57) {
+        sensor_ok = false;
+        Serial.println("MAX30102 sensor not found on I2C bus (0x57 NACK).");
+        return;
+    }
 
     if (particleSensor.begin(Wire, I2C_SPEED_FAST)) {
         sensor_ok = true;
         Serial.println("MAX30102 sensor detected at I2C address 0x57 (Fast 400kHz).");
-    } else if (ack_57) {
+    } else {
         delay(10);
         if (particleSensor.begin(Wire, I2C_SPEED_STANDARD)) {
             sensor_ok = true;
             Serial.println("MAX30102 sensor detected at I2C address 0x57 (Standard 100kHz).");
+        } else {
+            sensor_ok = false;
+            Serial.println("MAX30102 init failed after 0x57 ACK.");
         }
-    } else {
-        sensor_ok = false;
-        Serial.println("MAX30102 sensor not found on I2C bus (0x57 NACK).");
     }
 
-    // CRITICAL: Reassert custom ESP32 pins (Wire.begin(15, 16)) because SparkFun begin() calls _i2cPort->begin()
+    // Reassert custom ESP32 Grove I2C pins because SparkFun begin() calls _i2cPort->begin()
     Wire.begin(I2C_SDA, I2C_SCL);
     Wire.setClock(400000);
     Wire.setTimeOut(10);
@@ -75,6 +79,10 @@ void MAX30102Manager::begin() {
 }
 
 bool MAX30102Manager::retryInit() {
+#if QWATCH_M5STICKS3
+    M5.Power.setExtOutput(true);
+    delay(20);
+#endif
     begin();
     if (sensor_ok) {
         enableSensor();
@@ -86,9 +94,16 @@ bool MAX30102Manager::retryInit() {
 void MAX30102Manager::enableSensor() {
     if (!sensor_ok || sensor_enabled) return;
 
-    Wire.begin(I2C_SDA, I2C_SCL);
-    Wire.setClock(400000);
-    Wire.setTimeOut(10);
+#if QWATCH_M5STICKS3
+    M5.Power.setExtOutput(true);
+    delay(10);
+#endif
+
+    Wire.beginTransmission(0x57);
+    if (Wire.endTransmission() != 0) {
+        sensor_ok = false;
+        return;
+    }
 
     particleSensor.wakeUp();
 
@@ -109,11 +124,6 @@ void MAX30102Manager::enableSensor() {
     particleSensor.setup(ledBrightness, sampleAverage, ledMode, sampleRate, pulseWidth, adcRange);
     particleSensor.clearFIFO();
     particleSensor.enableDIETEMPRDY();
-
-    // Reassert custom pins
-    Wire.begin(I2C_SDA, I2C_SCL);
-    Wire.setClock(400000);
-    Wire.setTimeOut(10);
 
     sensor_enabled = true;
     no_finger_start_time = 0;
