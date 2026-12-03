@@ -84,12 +84,16 @@ All-digital layout avoiding strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GP
 
 ---
 
-### [ ] Layer 3 — Sensors, Filtering, TinyML Gesture AI & 3D Engine
-- **Files to Study:** `include/sensors.h`, `src/sensors.cpp`, `include/gesture_ai.h`, `src/gesture_ai.cpp`, `include/air_mouse.h`, `src/air_mouse.cpp`, `include/wireframe_3d.h`, `src/wireframe_3d.cpp`, `include/max30102_manager.h`, `src/max30102_manager.cpp`.
-- **Known Areas to Check & Tune:**
-  - Verify `M5.Imu` (`BMI270`) axis orientation vs `MPU-6500` in `MadgwickAHRSupdate`, `calibrateLevel`, `Pedometer`, `AirMouse`, and `GestureAi` (check sign/axis alignment on M5StickS3 at rotation `1`).
-  - Ensure Grove I2C (`GPIO 9/10`) safely handles empty bus (no hang/false retries) AND powers/probes `BME280`, `QMC5883P`, `MAX30102` cleanly when plugged in (`M5.Power.setExtOutput` awareness).
-  - Run `tests/test_mag_filter_host.cpp` and `tests/test_wireframe_3d_host.cpp`.
+### [x] Layer 3 — Sensors, Filtering, TinyML Gesture AI & 3D Engine (**COMPLETED**)
+- **Commit:** `0f7c8c9`
+- **Verified:**
+  - Host tests: `tests/test_layer3_host.cpp` (4/4), `tests/test_mag_filter_host.cpp` (4/4), `tests/test_wireframe_3d_host.cpp` (3/3), `tests/test_simd_audit.py` (7/7), and Layer 3 checks in `tests/test_suite.py` (tests 10, 11, 12, 40, 42, 49, 51, 52, 54, 55) — all passed.
+  - CI Run `47023698497` (`2m41s`): `RAM: 30.5% (99,912 / 327,680 B)`, `Flash: 57.9% (2,429,541 / 4,194,304 B)`.
+- **Completed Changes:**
+  - [`platformio.ini`](platformio.ini) & [`src/main.cpp`](src/main.cpp): Bumped `M5Unified` to `^0.2.22` (includes StickS3 `BMI270` axis orientation fix #342), set `fallback_board = board_M5StickS3`, and gated Grove `M5.Power.setExtOutput(true/false)` around initial sensor probing.
+  - [`include/sensors.h`](include/sensors.h), [`src/sensors.cpp`](src/sensors.cpp), [`src/max30102_manager.cpp`](src/max30102_manager.cpp), [`src/ui_core.cpp`](src/ui_core.cpp): Added `M5.Imu.update()` + `int16_t` saturation clamping in `readMpu()`, configured `M5.Imu.setAxisOrder(axis_y_pos, axis_x_neg, axis_z_pos)` for Landscape `rotation(1)` (`+ax`=12h top, `+ay`=9h left, `+az`=out), fixed right-handed `filt_pitch -= gy * dt` & `zeroLevel()` sign alignment, preserved sub-LSB float gyro auto-zeroing, guarded `BME280` `NaN` reads, stopped 4s empty-bus mag polling unless a mag was found or manually probed, skipped `SparkFun` `Wire.begin()` reset when `0x57` NACKs, and added `HOST_TEST` harnesses.
+  - [`include/gesture_ai.h`](include/gesture_ai.h) & [`src/gesture_ai.cpp`](src/gesture_ai.cpp): Fixed chronological ring-buffer feature traversal (eliminating wrap-boundary spike artifacts), added mean-centered `0.08g` hysteresis zero-crossings, tuned `s_gesture_weights`/`s_gesture_bias` so resting poses stay `IDLE` even in `SENS_ULTRA`, and fixed `ACTION_WAKE_SCREEN` to call `ui.wakeDisplay()` when dimmed/off.
+  - [`include/wireframe_3d.h`](include/wireframe_3d.h), [`src/wireframe_3d.cpp`](src/wireframe_3d.cpp), [`src/air_mouse.cpp`](src/air_mouse.cpp): Throttled `Wireframe3D::update()` to `20 ms` (`~50 FPS` smooth `AUTO_SPIN`), aligned `AirMouse` landscape gyro axes (`roll=gx`, `pitch=gy`, `yaw=-gz`), and added [`tests/test_layer3_host.cpp`](tests/test_layer3_host.cpp).
 
 ---
 
