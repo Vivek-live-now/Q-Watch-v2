@@ -119,12 +119,12 @@ All-digital layout avoiding strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GP
 
 ---
 
-### [ ] Layer 6 — `Q-Link` Android Companion, Wi-Fi Portal & `WirelessRecon`
-- **Files to Study:** `include/qlink.h`, `src/qlink.cpp`, `include/wifi_portal.h`, `src/wifi_portal.cpp`, `include/weather.h`, `src/weather.cpp`, `include/wireless_recon.h`, `src/wireless_recon.cpp`.
-- **Known Areas to Check & Tune:**
-  - Verify `QLinkEngine` BLE GATT (`FE50..FE54`), `QLinkCompactTelemetry`, `1024B` live display streaming, `.qapp`/`.anim` sideloading, and Wi-Fi WebSocket/HTTP compatibility with the existing `Q-Link` Android app in `Q-Watch/android/`.
-  - Verify `WifiPortal` SoftAP + captive portal + NTP/Weather sync + `WirelessRecon` (`BLE` radar, `Wi-Fi` spectrum, deauth IDS, packet monitor) under M5StickS3 radio coexistence.
-  - Run `tests/test_qlink.cpp`, `tests/test_wireless_recon.cpp`, and full `pytest tests/test_suite.py -v`.
+### [x] Layer 6 — `Q-Link` Android Companion, Wi-Fi Portal & `WirelessRecon`
+- **Commit:** `a929f30` (CI Run `47031398616`, `Q-Watch v2 CI`: `success` in `142.39s` — **RAM:** `31.2%` / `102216 B` of `327680 B`, **Flash:** `58.8%` / `2467981 B` of `4194304 B`)
+- **Host Verification:** `tests/test_layer6_host.cpp` (`[1/4]..[4/4]`: `QANM` v1 & `QANC` v2 `RGB332`/`INDEXED4` header validation + corrupt rejection, `WirelessRecon` scan/monitor lifecycle, `QLinkCompactTelemetry`), `tests/test_qlink.cpp` (`ALL Q-LINK PROTOCOL TESTS PASSED`), `tests/test_wireless_recon.cpp` (`ALL WIRELESS RECON TESTS PASSED`), `tests/test_layer5_host.cpp` (`ALL LAYER 5 HOST TESTS PASSED`), `test_suite.test_wireless_recon()`, `test_suite.test_qlink_protocol()`, `test_suite.test_wifi_ble_coexistence_and_boot_loop_guard()`, and firmware checks `1..4` of `test_suite.test_media_upload_integrity_and_export_suite()`.
+- **Completed Changes:**
+  - [`include/qlink.h`](include/qlink.h), [`src/qlink.cpp`](src/qlink.cpp), [`src/wifi_portal.cpp`](src/wifi_portal.cpp): Extended `validateAnimHeader()` (with streaming `header_only` support) to accept both legacy `QANM` v1 (`128x64`) and native IPS color `QANC` v2 (`RGB332` & `INDEXED4`) animations across BLE uploads, REST `/api/v1/fs/upload`, and Portal uploads; routed all BLE (`MKDIR`, `RENAME`, `COPY`, `DOWNLOAD`, upload), REST, and Web Portal file operations through `fileManager` so mounted `/sd/...` paths are wirelessly accessible.
+  - [`src/wireless_recon.cpp`](src/wireless_recon.cpp): Applied `wifiPortal.configurePowerSave()` and `wifiPortal.applyTxPower()` on `WiFi.mode(WIFI_STA)` transitions and monitor/scan exits, and automatically resumed `QLink` BLE advertising (`qlink.resumeBleAdvertising()`) on `stopBleScan()` whenever `qlink.isBleEnabled()` is active.
 
 ---
 
