@@ -267,11 +267,18 @@ bool FileManager::isPathSafe(const String& path) {
 }
 
 String FileManager::normalizePath(const String& path) {
-    char buf[256];
-    if (normalizePathC(path.c_str(), buf, sizeof(buf))) {
-        return String(buf);
+    if (path.length() == 0) return "/";
+    String p = path;
+    p.trim();
+    if (p.length() == 0) return "/";
+    p.replace("\\", "/");
+    while (p.indexOf("//") != -1) {
+        p.replace("//", "/");
     }
-    return "/";
+    if (p.charAt(0) != '/') {
+        p = "/" + p;
+    }
+    return p;
 }
 
 bool FileManager::isSdPath(const String& path) {

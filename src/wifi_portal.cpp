@@ -708,7 +708,7 @@ void WifiPortal::handleFileDownload() {
         return;
     }
 
-    File file = LittleFS.open(fileManager.normalizePath(path), FILE_READ);
+    File file = fileManager.openFile(path, FILE_READ);
     server.streamFile(file, "application/octet-stream");
     file.close();
 }
@@ -787,12 +787,12 @@ void WifiPortal::handleFileCopy() {
             return;
         }
         FileManager::ensureParentDir(to);
-        File fIn = LittleFS.open(fileManager.normalizePath(from), FILE_READ);
+        File fIn = fileManager.openFile(from, FILE_READ);
         if (!fIn) {
             server.send(500, "text/plain", "Failed to open source file");
             return;
         }
-        File fOut = LittleFS.open(fileManager.normalizePath(to), FILE_WRITE);
+        File fOut = fileManager.openFile(to, FILE_WRITE);
         if (!fOut) {
             fIn.close();
             server.send(500, "text/plain", "Failed to create target file");
@@ -830,10 +830,10 @@ void WifiPortal::handleFileUpload() {
         }
         s_portal_upload_path = fileManager.normalizePath(filename);
         FileManager::ensureParentDir(s_portal_upload_path);
-        if (LittleFS.exists(s_portal_upload_path)) {
-            LittleFS.remove(s_portal_upload_path);
+        if (fileManager.exists(s_portal_upload_path)) {
+            fileManager.remove(s_portal_upload_path);
         }
-        uploadFile = LittleFS.open(s_portal_upload_path, FILE_WRITE);
+        uploadFile = fileManager.openFile(s_portal_upload_path, FILE_WRITE);
         if (uploadFile) {
             s_portal_upload_ok = true;
         }
@@ -844,7 +844,7 @@ void WifiPortal::handleFileUpload() {
                 s_portal_upload_ok = false;
                 uploadFile.close();
                 String p = fileManager.normalizePath(upload.filename);
-                LittleFS.remove(p);
+                fileManager.remove(p);
             }
         }
     } else if (upload.status == UPLOAD_FILE_END) {
@@ -853,14 +853,35 @@ void WifiPortal::handleFileUpload() {
             uploadFile.close();
         }
         if (s_portal_upload_ok) {
-            qlink.notifyFileReceived(s_portal_upload_path);
+            String lower = s_portal_upload_path;
+            lower.toLowerCase();
+            bool anim_valid = true;
+            if (lower.endsWith(".anim")) {
+                File chk = fileManager.openFile(s_portal_upload_path, FILE_READ);
+                anim_valid = false;
+                if (chk && chk.size() >= 16) {
+                    uint8_t hdr[16];
+                    if (chk.read(hdr, 16) == 16) {
+                        uint16_t f_cnt = 0, d_ms = 0;
+                        anim_valid = qlink.validateAnimHeader(hdr, (size_t)chk.size(), f_cnt, d_ms, nullptr, true);
+                    }
+                }
+                if (chk) chk.close();
+                if (!anim_valid) {
+                    fileManager.remove(s_portal_upload_path);
+                    s_portal_upload_ok = false;
+                }
+            }
+            if (anim_valid) {
+                qlink.notifyFileReceived(s_portal_upload_path);
+            }
         }
     } else if (upload.status == UPLOAD_FILE_ABORTED) {
         if (uploadFile) {
             uploadFile.close();
         }
-        if (s_portal_upload_path.length() > 0 && LittleFS.exists(s_portal_upload_path)) {
-            LittleFS.remove(s_portal_upload_path);
+        if (s_portal_upload_path.length() > 0 && fileManager.exists(s_portal_upload_path)) {
+            fileManager.remove(s_portal_upload_path);
         }
         s_portal_upload_ok = false;
     }

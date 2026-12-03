@@ -7,6 +7,13 @@
 #include <esp_wifi.h>
 #include "sound_manager.h"
 #include "led_manager.h"
+#include "wifi_portal.h"
+#include "qlink.h"
+
+static inline void applyReconWifiCoex() {
+    wifiPortal.configurePowerSave();
+    wifiPortal.applyTxPower();
+}
 #else
 #include <stdio.h>
 #include <stdlib.h>
@@ -147,6 +154,10 @@ void WirelessRecon::stopBleScan() {
         pBLEScan->stop();
         pBLEScan->clearResults();
     }
+    applyReconWifiCoex();
+    if (qlink.isBleEnabled()) {
+        qlink.resumeBleAdvertising();
+    }
 #endif
 }
 
@@ -276,6 +287,7 @@ void WirelessRecon::startChannelScan() {
 #ifdef ARDUINO
     WiFi.disconnect(false);
     WiFi.mode(WIFI_STA);
+    applyReconWifiCoex();
     WiFi.scanDelete();
     WiFi.scanNetworks(true, false, false, 250); // fast asynchronous scan
 #endif
@@ -322,6 +334,7 @@ void WirelessRecon::startDeauthMonitor(uint8_t channel) {
 #ifdef ARDUINO
     WiFi.disconnect(false);
     WiFi.mode(WIFI_STA);
+    applyReconWifiCoex();
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(&wifi_promiscuous_cb);
     esp_wifi_set_promiscuous(true);
@@ -336,6 +349,7 @@ void WirelessRecon::stopDeauthMonitor() {
 
 #ifdef ARDUINO
     esp_wifi_set_promiscuous(false);
+    applyReconWifiCoex();
 #endif
 }
 
@@ -368,6 +382,7 @@ void WirelessRecon::startPacketMonitor(uint8_t channel) {
 #ifdef ARDUINO
     WiFi.disconnect(false);
     WiFi.mode(WIFI_STA);
+    applyReconWifiCoex();
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(&wifi_promiscuous_cb);
     esp_wifi_set_promiscuous(true);
@@ -381,6 +396,7 @@ void WirelessRecon::stopPacketMonitor() {
 
 #ifdef ARDUINO
     esp_wifi_set_promiscuous(false);
+    applyReconWifiCoex();
 #endif
 }
 
@@ -499,6 +515,7 @@ void WirelessRecon::loop() {
             }
             best_channel = best_ch;
             channel_scanning = false;
+            applyReconWifiCoex();
         }
     }
 #endif

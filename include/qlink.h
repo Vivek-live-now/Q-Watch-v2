@@ -145,7 +145,7 @@ public:
 
     // App Sideloading & Verification APIs
     bool validateQAppHeader(const uint8_t* data, size_t len, String& out_app_name, String& out_version, size_t& out_size, String* out_error = nullptr);
-    bool validateAnimHeader(const uint8_t* data, size_t len, uint16_t& out_frames, uint16_t& out_delay_ms, String* out_error = nullptr);
+    bool validateAnimHeader(const uint8_t* data, size_t len, uint16_t& out_frames, uint16_t& out_delay_ms, String* out_error = nullptr, bool header_only = false);
 
     // Filesystem Storage & Safe Deletion APIs
     bool safeDeleteAnim(const String& path);

@@ -303,7 +303,7 @@ void QLinkEngine::pauseBleAdvertising() {
 
 void QLinkEngine::resumeBleAdvertising() {
 #ifdef ARDUINO
-    if (ble_active && !ble_connected && ble_advertising_paused) {
+    if (ble_active && !ble_connected) {
         BLEAdvertising* pAdv = BLEDevice::getAdvertising();
         if (pAdv) {
             pAdv->start();
@@ -573,7 +573,7 @@ void QLinkEngine::handleBleFilePacket(const uint8_t* data, size_t len) {
             String path = doc["path"] | "";
             bool ok = false;
             if (FileManager::isPathSafe(path) && path.length() > 0) {
-                ok = LittleFS.mkdir(path);
+                ok = fileManager.mkdir(path);
             }
             if (s_char_file) {
                 String resp = ok ? ("{\"status\":\"OK\",\"created\":\"" + path + "\"}")
@@ -585,9 +585,9 @@ void QLinkEngine::handleBleFilePacket(const uint8_t* data, size_t len) {
             String from = doc["from"] | (doc["old"] | "");
             String to = doc["to"] | (doc["new"] | "");
             bool ok = false;
-            if (FileManager::isPathSafe(from) && FileManager::isPathSafe(to) && LittleFS.exists(from)) {
+            if (FileManager::isPathSafe(from) && FileManager::isPathSafe(to) && fileManager.exists(from)) {
                 FileManager::ensureParentDir(to);
-                ok = LittleFS.rename(from, to);
+                ok = fileManager.rename(from, to);
             }
             if (s_char_file) {
                 String resp = ok ? ("{\"status\":\"OK\",\"from\":\"" + from + "\",\"to\":\"" + to + "\"}")
@@ -599,11 +599,11 @@ void QLinkEngine::handleBleFilePacket(const uint8_t* data, size_t len) {
             String src = doc["src"] | (doc["from"] | "");
             String dst = doc["dst"] | (doc["to"] | "");
             bool ok = false;
-            if (FileManager::isPathSafe(src) && FileManager::isPathSafe(dst) && LittleFS.exists(src)) {
-                File s = LittleFS.open(src, FILE_READ);
+            if (FileManager::isPathSafe(src) && FileManager::isPathSafe(dst) && fileManager.exists(src)) {
+                File s = fileManager.openFile(src, FILE_READ);
                 if (s && !s.isDirectory()) {
                     FileManager::ensureParentDir(dst);
-                    File d = LittleFS.open(dst, FILE_WRITE);
+                    File d = fileManager.openFile(dst, FILE_WRITE);
                     if (d) {
                         uint8_t buf[256];
                         while (s.available()) {
@@ -626,14 +626,14 @@ void QLinkEngine::handleBleFilePacket(const uint8_t* data, size_t len) {
             }
         } else if (strcmp(cmd, "DOWNLOAD") == 0) {
             String path = doc["path"] | "";
-            if (!FileManager::isPathSafe(path) || !LittleFS.exists(path)) {
+            if (!FileManager::isPathSafe(path) || !fileManager.exists(path)) {
                 if (s_char_file) {
                     String resp = "{\"status\":\"ERROR\",\"code\":404,\"message\":\"File not found\"}";
                     s_char_file->setValue((uint8_t*)resp.c_str(), resp.length());
                     s_char_file->notify();
                 }
             } else {
-                File f = LittleFS.open(path, FILE_READ);
+                File f = fileManager.openFile(path, FILE_READ);
                 if (!f || f.isDirectory()) {
                     if (f) f.close();
                     if (s_char_file) {
@@ -770,10 +770,10 @@ bool QLinkEngine::startFileUpload(const String& path, size_t total_size) {
             animEngine.stop();
             animEngine.close();
         }
-        if (LittleFS.exists(clean_path)) {
-            LittleFS.remove(clean_path);
+        if (fileManager.exists(clean_path)) {
+            fileManager.remove(clean_path);
         }
-        upload_file = LittleFS.open(clean_path, FILE_WRITE);
+        upload_file = fileManager.openFile(clean_path, FILE_WRITE);
         if (!upload_file) return false;
     }
 #else
@@ -849,11 +849,11 @@ bool QLinkEngine::finishFileUpload(size_t expected_size) {
             animEngine.stop();
             animEngine.close();
         }
-        if (LittleFS.exists(upload_file_path)) {
-            LittleFS.remove(upload_file_path);
+        if (fileManager.exists(upload_file_path)) {
+            fileManager.remove(upload_file_path);
         }
 
-        File f = LittleFS.open(upload_file_path, FILE_WRITE);
+        File f = fileManager.openFile(upload_file_path, FILE_WRITE);
         if (!f) {
             cancelFileUpload();
             return false;
@@ -868,7 +868,7 @@ bool QLinkEngine::finishFileUpload(size_t expected_size) {
         upload_use_ram = false;
 
         if (written != upload_received_size) {
-            LittleFS.remove(upload_file_path);
+            fileManager.remove(upload_file_path);
             upload_in_progress = false;
             return false;
         }
@@ -883,24 +883,18 @@ bool QLinkEngine::finishFileUpload(size_t expected_size) {
     lower_path.toLowerCase();
     bool valid = true;
     if (lower_path.endsWith(".anim")) {
-        File check = LittleFS.open(upload_file_path, "r");
+        File check = fileManager.openFile(upload_file_path, "r");
         valid = false;
         if (check && check.size() >= 16) {
             uint8_t hdr[16];
             if (check.read(hdr, 16) == 16) {
-                uint32_t magic = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) | ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
-                uint8_t w = hdr[6];
-                uint8_t h = hdr[7];
-                uint16_t frames = (uint16_t)hdr[8] | ((uint16_t)hdr[9] << 8);
-                size_t exp_len = 16 + (size_t)frames * 1024;
-                if (magic == 0x4D4E4151 && w == 128 && h == 64 && frames > 0 && check.size() >= exp_len) {
-                    valid = true;
-                }
+                uint16_t f_cnt = 0, d_ms = 0;
+                valid = validateAnimHeader(hdr, (size_t)check.size(), f_cnt, d_ms, nullptr, true);
             }
         }
         if (check) check.close();
     } else if (lower_path.endsWith(".bmp")) {
-        File check = LittleFS.open(upload_file_path, "r");
+        File check = fileManager.openFile(upload_file_path, "r");
         valid = false;
         if (check && check.size() >= 54) {
             uint8_t hdr[54];
@@ -921,7 +915,7 @@ bool QLinkEngine::finishFileUpload(size_t expected_size) {
         if (check) check.close();
     }
     if (!valid) {
-        LittleFS.remove(upload_file_path);
+        fileManager.remove(upload_file_path);
         upload_in_progress = false;
         upload_file_path = "";
         upload_expected_size = 0;
@@ -1013,8 +1007,8 @@ void QLinkEngine::cancelFileUpload() {
     if (upload_file) {
         upload_file.close();
     }
-    if (upload_file_path.length() > 0 && LittleFS.exists(upload_file_path)) {
-        LittleFS.remove(upload_file_path);
+    if (upload_file_path.length() > 0 && fileManager.exists(upload_file_path)) {
+        fileManager.remove(upload_file_path);
     }
 #else
     if (upload_file) {
@@ -1417,31 +1411,58 @@ bool QLinkEngine::validateQAppHeader(const uint8_t* data, size_t len, String& ou
     return true;
 }
 
-bool QLinkEngine::validateAnimHeader(const uint8_t* data, size_t len, uint16_t& out_frames, uint16_t& out_delay_ms, String* out_error) {
+bool QLinkEngine::validateAnimHeader(const uint8_t* data, size_t len, uint16_t& out_frames, uint16_t& out_delay_ms, String* out_error, bool header_only) {
     if (!data || len < 16) {
         if (out_error) *out_error = "Payload smaller than AnimHeader (16B)";
         return false;
     }
-    // Check magic: 0x4D4E4151 ("QANM" in little-endian)
     uint32_t magic = (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-    if (magic != 0x4D4E4151) {
-        if (out_error) *out_error = "Invalid ANIM magic (expected 0x4D4E4151)";
-        return false;
-    }
+    uint16_t version = (uint16_t)data[4] | ((uint16_t)data[5] << 8);
     uint8_t w = data[6];
     uint8_t h = data[7];
-    if (w != 128 || h != 64) {
-        if (out_error) *out_error = "Invalid dimensions (expected 128x64)";
-        return false;
-    }
     uint16_t frames = (uint16_t)data[8] | ((uint16_t)data[9] << 8);
     uint16_t delay = (uint16_t)data[10] | ((uint16_t)data[11] << 8);
+    uint16_t fmt = (uint16_t)data[14] | ((uint16_t)data[15] << 8);
+
     if (frames == 0) {
         if (out_error) *out_error = "Frame count cannot be zero";
         return false;
     }
-    size_t expected_size = 16 + (size_t)frames * 1024;
-    if (len != expected_size) {
+
+    size_t frame_stride = 0;
+    if (magic == 0x4D4E4151) {
+        // Legacy 1-bit monochrome QANM v1 (128x64)
+        if (w != 128 || h != 64) {
+            if (out_error) *out_error = "Invalid dimensions (expected 128x64)";
+            return false;
+        }
+        frame_stride = 1024;
+    } else if (magic == 0x434E4151) {
+        // Native IPS Color QANC v2 (RGB332 or 4-bit indexed 16-color palette)
+        if (version != 2) {
+            if (out_error) *out_error = "Invalid QANC color version (expected 2)";
+            return false;
+        }
+        if (w == 0 || w > 240 || h == 0 || h > 135) {
+            if (out_error) *out_error = "Invalid QANC color dimensions";
+            return false;
+        }
+        size_t px = (size_t)w * (size_t)h;
+        if (fmt == 1) {
+            frame_stride = px;
+        } else if (fmt == 2) {
+            frame_stride = 32 + ((px + 1) / 2);
+        } else {
+            if (out_error) *out_error = "Unsupported QANC color pixel format";
+            return false;
+        }
+    } else {
+        if (out_error) *out_error = "Invalid ANIM magic (expected 0x4D4E4151 QANM or 0x434E4151 QANC)";
+        return false;
+    }
+
+    size_t expected_size = 16 + (size_t)frames * frame_stride;
+    if (header_only ? (len < expected_size) : (len != expected_size)) {
         if (out_error) *out_error = "Size mismatch: expected " + String((unsigned long)expected_size) + ", got " + String((unsigned long)len);
         return false;
     }
@@ -1686,7 +1707,7 @@ void QLinkEngine::registerHttpRoutes(WebServer& server) {
             server.send(404, "application/json", "{\"error\":\"not_found\"}");
             return;
         }
-        File f = LittleFS.open(path, "r");
+        File f = fileManager.openFile(path, "r");
         if (!f) {
             server.send(500, "application/json", "{\"error\":\"open_failed\"}");
             return;
@@ -1801,10 +1822,10 @@ void QLinkEngine::registerHttpRoutes(WebServer& server) {
                 return;
             }
             FileManager::ensureParentDir(s_wifi_upload_path);
-            if (LittleFS.exists(s_wifi_upload_path)) {
-                LittleFS.remove(s_wifi_upload_path);
+            if (fileManager.exists(s_wifi_upload_path)) {
+                fileManager.remove(s_wifi_upload_path);
             }
-            s_wifi_upload_file = LittleFS.open(s_wifi_upload_path, FILE_WRITE);
+            s_wifi_upload_file = fileManager.openFile(s_wifi_upload_path, FILE_WRITE);
             if (!s_wifi_upload_file) {
                 s_wifi_upload_err = "open_failed";
                 return;
@@ -1838,7 +1859,7 @@ void QLinkEngine::registerHttpRoutes(WebServer& server) {
                         s_wifi_upload_success = false;
                         s_wifi_upload_err = "write_failed";
                         s_wifi_upload_file.close();
-                        LittleFS.remove(s_wifi_upload_path);
+                        fileManager.remove(s_wifi_upload_path);
                     } else {
                         s_wifi_upload_size += written;
                     }
@@ -1850,39 +1871,33 @@ void QLinkEngine::registerHttpRoutes(WebServer& server) {
                 s_wifi_upload_file.close();
             }
             if (!s_wifi_upload_success) {
-                LittleFS.remove(s_wifi_upload_path);
+                fileManager.remove(s_wifi_upload_path);
                 return;
             }
             String lower = s_wifi_upload_path;
             lower.toLowerCase();
-            // QANM validation on completed upload: purge if corrupted
+            // QANM / QANC validation on completed upload: purge if corrupted
             if (lower.endsWith(".anim")) {
-                File check = LittleFS.open(s_wifi_upload_path, FILE_READ);
+                File check = fileManager.openFile(s_wifi_upload_path, FILE_READ);
                 bool valid = false;
                 if (check && check.size() >= 16) {
                     s_wifi_upload_size = check.size();
                     uint8_t hdr[16];
                     if (check.read(hdr, 16) == 16) {
-                        uint32_t magic = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) | ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
-                        uint8_t w = hdr[6];
-                        uint8_t h = hdr[7];
-                        uint16_t frames = (uint16_t)hdr[8] | ((uint16_t)hdr[9] << 8);
-                        size_t exp_len = 16 + (size_t)frames * 1024;
-                        if (magic == 0x4D4E4151 && w == 128 && h == 64 && frames > 0 && check.size() >= exp_len) {
-                            valid = true;
-                        }
+                        uint16_t f_cnt = 0, d_ms = 0;
+                        valid = validateAnimHeader(hdr, (size_t)check.size(), f_cnt, d_ms, nullptr, true);
                     }
                 }
                 if (check) check.close();
                 if (!valid) {
-                    LittleFS.remove(s_wifi_upload_path); // Recover from bad upload
+                    fileManager.remove(s_wifi_upload_path); // Recover from bad upload
                     s_wifi_upload_success = false;
                     s_wifi_upload_err = "invalid_anim";
                 } else {
                     notifyFileReceived(s_wifi_upload_path);
                 }
             } else if (lower.endsWith(".bmp")) {
-                File check = LittleFS.open(s_wifi_upload_path, FILE_READ);
+                File check = fileManager.openFile(s_wifi_upload_path, FILE_READ);
                 bool valid = false;
                 if (check && check.size() >= 54) {
                     s_wifi_upload_size = check.size();
@@ -1903,15 +1918,15 @@ void QLinkEngine::registerHttpRoutes(WebServer& server) {
                 }
                 if (check) check.close();
                 if (!valid) {
-                    LittleFS.remove(s_wifi_upload_path);
+                    fileManager.remove(s_wifi_upload_path);
                     s_wifi_upload_success = false;
                     s_wifi_upload_err = "invalid_bmp";
                 } else {
                     notifyFileReceived(s_wifi_upload_path);
                 }
             } else {
-                if (LittleFS.exists(s_wifi_upload_path)) {
-                    File check = LittleFS.open(s_wifi_upload_path, FILE_READ);
+                if (fileManager.exists(s_wifi_upload_path)) {
+                    File check = fileManager.openFile(s_wifi_upload_path, FILE_READ);
                     if (check) {
                         s_wifi_upload_size = check.size();
                         check.close();
@@ -1924,7 +1939,7 @@ void QLinkEngine::registerHttpRoutes(WebServer& server) {
             if (s_wifi_upload_file) {
                 s_wifi_upload_file.close();
             }
-            LittleFS.remove(s_wifi_upload_path);
+            fileManager.remove(s_wifi_upload_path);
             s_wifi_upload_success = false;
             s_wifi_upload_err = "upload_aborted";
         }
