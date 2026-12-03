@@ -109,13 +109,13 @@ All-digital layout avoiding strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GP
 
 ---
 
-### [ ] Layer 5 — `IREngine`, Micro-ELF `.qapp` Loader & `FileManager`
-- **Files to Study:** `include/ir_engine.h`, `src/ir_engine.cpp`, `include/qapp_loader.h`, `src/qapp_loader.cpp`, `include/qwatch_api.h`, `include/file_manager.h`, `src/file_manager.cpp`, `apps/`.
-- **Known Areas to Check & Tune:**
-  - Audit `IREngine` (`IR_TX = 46`, `IR_RX = 42`): verify `irsend.calibrate()` / polarity / `M5.Speaker` re-init volume after `stopCapture()`, and test `.ir` parsing + TV-B-Gone.
-  - Audit `QAppLoader` (`code_memory` in `MALLOC_CAP_EXEC | MALLOC_CAP_INTERNAL`, `data_memory` in OPI PSRAM) + `live_get_button_state()` + `QWatchAPI` capabilities (`QAPP_CAP_ALL` vs onboard sensors).
-  - Audit `FileManager` path sandboxing (`isPathSafe`), Web File Server, and prepare optional Hat2 **MicroSD** (`SD_CS=4, SCK=5, MISO=6, MOSI=7`) mount hook alongside LittleFS.
-  - Run `tests/test_qapp_system.cpp`.
+### [x] Layer 5 — `IREngine`, Micro-ELF `.qapp` Loader & `FileManager`
+- **Commit:** `56888fe` (CI Run `47030172468`, `Q-Watch v2 CI`: `success` in `171.95s` — **RAM:** `31.2%` / `102216 B` of `327680 B`, **Flash:** `58.8%` / `2467449 B` of `4194304 B`)
+- **Host Verification:** `tests/test_layer5_host.cpp` (`[1/4]..[4/4]`: `QAppLoader::resolveSandboxPath()` `/apps/` traversal & `%2e%2e` rejection, `validateFileHeader()` uint32 wraparound guard, deferred exit flag lifecycle, `FileManager` path safety & `/sd/` prefix isolation), `tests/test_qapp_system.cpp` (`ALL RELOCATABLE LOADER & POC TESTS PASSED`, all 10 built-in `.qapp`s & 100-cycle stress tests), plus `test_suite.test_qapp_abi_and_system()` & `test_suite.test_ir_overhaul_suite()`.
+- **Completed Changes:**
+  - [`include/ir_engine.h`](include/ir_engine.h), [`src/ir_engine.cpp`](src/ir_engine.cpp): Fixed `stopCapture()` to restore `M5.Speaker.begin()` + `soundManager.reinitHardware()` (preserving volume/master mute), wrapped `runLoopbackTest()` speaker handoff, guarded `sendParsed()` / `sendRaw()` against active IR RX capture, and added `apiHasReceived()` / `apiGetReceived()` RX caching.
+  - [`include/qapp_loader.h`](include/qapp_loader.h), [`src/qapp_loader.cpp`](src/qapp_loader.cpp): Enforced strict `resolveSandboxPath()` (`/apps/` sandbox) on `live_file_*`, deferred `live_exit_app()` (`requestExit()` -> `unloadApp()` post-callback to eliminate UAF), stopped IR RX capture on `unloadApp()`, added uint64 header arithmetic & relocation bounds checks, wired `live_ir_has_received` / `live_ir_get_received`, and kept `supported_caps = QAPP_CAP_ALL`.
+  - [`include/file_manager.h`](include/file_manager.h), [`src/file_manager.cpp`](src/file_manager.cpp), [`src/anim_engine.cpp`](src/anim_engine.cpp), [`src/ui_core.cpp`](src/ui_core.cpp), [`src/display.cpp`](src/display.cpp): Added opt-in Hat2 MicroSD mount (`mountSd()` / `unmountSd()` / `isSdMounted()` on dedicated `HSPI` `SCK=5, MISO=6, MOSI=7, CS=4` with zero auto-probe on boot), transparent `/sd/...` routing across `FileManager`, `AnimEngine::open()`, and `QAppLoader`, plus `[MOUNT SD]` / `[UNMOUNT SD]` toggle and SD stats in File Manager & Storage Info UI.
 
 ---
 
