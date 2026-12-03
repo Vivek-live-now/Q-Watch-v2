@@ -97,12 +97,15 @@ All-digital layout avoiding strapping pins (`GPIO 0`, `GPIO 3`) and `UART0` (`GP
 
 ---
 
-### [ ] Layer 4 — Audio (`PolySynth` + `SoundManager`), `MochiPet` & `AnimEngine`
-- **Files to Study:** `include/sound_manager.h`, `src/sound_manager.cpp`, `include/poly_synth.h`, `src/poly_synth.cpp`, `include/mochi_pet.h`, `src/mochi_pet.cpp`, `include/mochi_faces.h`, `include/anim_engine.h`, `src/anim_engine.cpp`.
-- **Known Areas to Check & Tune:**
-  - Upgrade `PolySynth` from single-voice `setToneDuty()` buzzer emulation to real 4-channel I2S PCM playback via `M5.Speaker.playRaw()` using `simd_mix_audio_8bit()`!
-  - Fix `SoundManager::applyPwmTone()` fixed `1200 ms` tone length vs `SoundManager::stop()` timing on `M5.Speaker`.
-  - Verify `MochiPet` + `AnimEngine` (`data/mochi/*.anim`, `data/boot/*`, `data/anim/*`) with `4 MB` LittleFS image (`uploadfs`), and run `tests/test_mochi_system.cpp`, `tests/test_poly_synth_host.cpp`, `tests/test_anim_system.cpp`.
+### [x] Layer 4 — Audio (`PolySynth` + `SoundManager`), `MochiPet`, `AnimEngine` & Native IPS Color Animations
+- **Commit:** `3d54724` (CI Run `47027848808`, `Q-Watch v2 CI`: `success` in `146.75s` — **RAM:** `31.1%` / `101976 B` of `327680 B`, **Flash:** `58.0%` / `2434793 B` of `4194304 B`)
+- **Host Verification:** `tests/test_anim_system.cpp` (`[1/5]..[6/6]` including legacy 1-bit `QANM` v1 + native `QANC` v2 `RGB332` `120x68`/`240x135` & `INDEXED4` 4-bit palette), `tests/test_layer4_host.cpp` (5 checks: `PolySynth` I2S 128 DC midpoint, centered headroom `[96..159]`, 4-voice zero-wraparound `[7..250]`, 64-byte oscilloscope buffer, all 4 songs), `tests/test_poly_synth_host.cpp`, `tests/test_mochi_system.cpp`, `tests/test_simd_audit.py` (7 sections), `test_suite.test_animation_engine()`, `test_suite.test_mochi_pet_system()`, `test_suite.test_poly_synth_and_simd_mixing()`, and `tools/anim_packer.py` color round-trip (`tmp_rgb332.anim` + `tmp_idx4.anim`).
+- **Completed Changes:**
+  - [`include/sound_manager.h`](include/sound_manager.h), [`src/sound_manager.cpp`](src/sound_manager.cpp): Passed actual sequence note duration (and `UINT32_MAX` for continuous `setToneDuty`) into `M5.Speaker.tone()`, and applied `M5.Speaker.setVolume()` immediately on `setMasterSwitch()` / `setVolumePct()`.
+  - [`include/poly_synth.h`](include/poly_synth.h), [`src/poly_synth.cpp`](src/poly_synth.cpp): Replaced monophonic buzzer `setToneDuty()` switching with 4-channel 8-bit unsigned `8000 Hz` I2S PCM playback (`M5.Speaker.playRaw()` via a `4x256` DMA ring buffer and `simd_mix_audio_8bit()` centered around `128`), keeping `last_mix_buf[64]` oscilloscope output and `!QWATCH_M5STICKS3` fallback intact.
+  - [`src/mochi_pet.cpp`](src/mochi_pet.cpp): Converted blocking `delay()` + `playTone()` chains in `triggerSound()` to non-blocking `playSequence()` melodies.
+  - [`include/display.h`](include/display.h), [`src/display.cpp`](src/display.cpp): Added `240x135` direct-color IPS bypass hooks (`blitRgb565Frame`, `blitRgb332Frame`, `drawColorBootFrame`) and `compositeOledOverlayOntoIps()` so HUD/toast banners render cleanly over native color frames.
+  - [`include/anim_engine.h`](include/anim_engine.h), [`src/anim_engine.cpp`](src/anim_engine.cpp), [`tools/anim_packer.py`](tools/anim_packer.py): Added `QANC` v2 color `.anim` (`ANIM_FMT_RGB332` and `ANIM_FMT_INDEXED4` 16-color palette) with lazy PSRAM/heap buffers while preserving 100% legacy `QANM` v1 1-bit compatibility, upgraded `playDefaultBootAnimation()` on `QWATCH_M5STICKS3` to a `240x135` color Q-Branch boot sequence with working `BtnA`/`BtnB` skip (`M5.update(); btnManager.loop()`), and added `--color-mode` / `--color-res` to `tools/anim_packer.py`.
 
 ---
 
