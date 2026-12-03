@@ -38,7 +38,7 @@ public:
     String getIP();
 
     // Wi-Fi Scanner API
-    void startScan();
+    void startScan(bool blocking = false);
     bool isScanning() const { return scan_in_progress; }
     int getScannedNetworkCount() const { return scanned_count; }
     const ScannedNetwork* getScannedNetworks() const { return scanned_networks; }
@@ -69,6 +69,7 @@ private:
     int scanned_count;
 
     void setupRoutes();
+    void populateScanResults(int n);
     void handleRoot();
     void handleSave();
     void handleScanTrigger();

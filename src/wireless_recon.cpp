@@ -285,19 +285,28 @@ void WirelessRecon::startChannelScan() {
     }
 
 #ifdef ARDUINO
+    esp_wifi_set_promiscuous(false);
+    WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
-    WiFi.disconnect(false);
+    if (WiFi.status() != WL_CONNECTED) {
+        WiFi.disconnect(false);
+    }
+    delay(80);
     applyReconWifiCoex();
     WiFi.scanDelete();
-    delay(20);
-    int res = WiFi.scanNetworks(true, true, false, 200);
-    if (res == WIFI_SCAN_FAILED) {
-        delay(50);
-        res = WiFi.scanNetworks(true, true, false, 200);
+    int n = WiFi.scanNetworks(false, true, false, 120);
+    if (n < 0) {
+        delay(100);
+        n = WiFi.scanNetworks(false, true, false, 120);
     }
-    if (res == WIFI_SCAN_FAILED) {
-        channel_scanning = false;
+    if (n >= 0) {
+        for (int i = 0; i < n; i++) {
+            testInjectWifiScan(WiFi.channel(i), (int8_t)WiFi.RSSI(i));
+        }
     }
+    WiFi.scanDelete();
+    channel_scanning = false;
+    applyReconWifiCoex();
 #endif
 }
 
@@ -492,39 +501,13 @@ void WirelessRecon::loop() {
                 channel_stats[i].ap_count = 0;
                 channel_stats[i].max_rssi = -100;
             }
-
             for (int i = 0; i < n; i++) {
-                uint8_t ch = WiFi.channel(i);
-                int8_t rssi = (int8_t)WiFi.RSSI(i);
-                if (ch >= 1 && ch <= 14) {
-                    channel_stats[ch - 1].ap_count++;
-                    if (rssi > channel_stats[ch - 1].max_rssi) {
-                        channel_stats[ch - 1].max_rssi = rssi;
-                    }
-                    total_aps_found++;
-                }
+                testInjectWifiScan(WiFi.channel(i), (int8_t)WiFi.RSSI(i));
             }
             WiFi.scanDelete();
-
-            // Calculate cleanest channel across 1, 6, 11
-            uint8_t cand[3] = {1, 6, 11};
-            uint8_t best_ch = 1;
-            int min_aps = 99999;
-            int min_rssi = 100;
-            for (int i = 0; i < 3; i++) {
-                uint8_t ch = cand[i];
-                int count = channel_stats[ch - 1].ap_count;
-                int max_r = channel_stats[ch - 1].max_rssi;
-                if (count < min_aps || (count == min_aps && max_r < min_rssi)) {
-                    min_aps = count;
-                    min_rssi = max_r;
-                    best_ch = ch;
-                }
-            }
-            best_channel = best_ch;
             channel_scanning = false;
             applyReconWifiCoex();
-        } else if (n == WIFI_SCAN_FAILED || (now - last_channel_scan_time > 10000)) {
+        } else if ((n == WIFI_SCAN_FAILED && (now - last_channel_scan_time > 500)) || (now - last_channel_scan_time > 10000)) {
             WiFi.scanDelete();
             channel_scanning = false;
             applyReconWifiCoex();

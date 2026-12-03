@@ -1,4 +1,5 @@
 #include "ui_core.h"
+#include "display.h"
 #include "wifi_portal.h"
 #include "config.h"
 #include "weather.h"
@@ -107,39 +108,74 @@ void WifiPortal::disableWifi() {
 }
 
 static uint32_t s_wifi_scan_started_ms = 0;
+static uint8_t s_wifi_scan_retries = 0;
 
-void WifiPortal::startScan() {
+void WifiPortal::populateScanResults(int n) {
+    scanned_count = 0;
+    if (n <= 0) {
+        WiFi.scanDelete();
+        return;
+    }
+    for (int i = 0; i < n && scanned_count < 16; ++i) {
+        String ssid = WiFi.SSID(i);
+        if (ssid.length() == 0) continue; // Skip blank hidden APs so named networks fit in 16 slots
+        scanned_networks[scanned_count].ssid = ssid;
+        scanned_networks[scanned_count].rssi = WiFi.RSSI(i);
+        scanned_networks[scanned_count].encrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+        scanned_count++;
+    }
+    WiFi.scanDelete();
+}
+
+void WifiPortal::startScan(bool blocking) {
     if (!settingsManager.get().wifi_enabled) {
         settingsManager.get().wifi_enabled = true;
         settingsManager.save();
     }
 
+    scan_in_progress = true;
+    scanned_count = 0;
+    s_wifi_scan_retries = 0;
+    if (blocking) {
+        ui.forceRedraw();
+        displayManager.update();
+        ui.clearRedrawFlag();
+    }
+
+    WiFi.persistent(false);
     if (state == WifiState::PORTAL) {
         WiFi.mode(WIFI_AP_STA);
     } else {
-        // Clear pending STA connect attempts that can cause ESP32 WiFi.scanNetworks() to fail (-2)
+        WiFi.mode(WIFI_STA);
         if (WiFi.status() != WL_CONNECTED) {
             WiFi.disconnect(false);
         }
-        WiFi.mode(WIFI_STA);
     }
+    delay(80); // Allow ESP32-S3 STA PHY & event loop to settle before scanning
     configurePowerSave();
     applyTxPower();
-
     WiFi.scanDelete();
-    delay(20);
-    int res = WiFi.scanNetworks(true, true);
-    if (res == WIFI_SCAN_FAILED) {
-        delay(50);
-        res = WiFi.scanNetworks(true, true);
-    }
-    if (res != WIFI_SCAN_FAILED) {
-        scan_in_progress = true;
-        scanned_count = 0;
-        s_wifi_scan_started_ms = millis();
-    } else {
+
+    if (blocking) {
+        int n = WiFi.scanNetworks(false, false, false, 150);
+        if (n < 0) {
+            delay(100);
+            n = WiFi.scanNetworks(false, false, false, 150);
+        }
+        populateScanResults(n);
         scan_in_progress = false;
-        scanned_count = 0;
+        ui.forceRedraw();
+        return;
+    }
+
+    int res = WiFi.scanNetworks(true, false, false, 200);
+    if (res == WIFI_SCAN_FAILED) {
+        delay(80);
+        res = WiFi.scanNetworks(true, false, false, 200);
+    }
+    s_wifi_scan_started_ms = millis();
+    if (res == WIFI_SCAN_FAILED) {
+        scan_in_progress = false;
     }
     ui.forceRedraw();
 }
@@ -225,17 +261,31 @@ void WifiPortal::loop() {
     }
     if (scan_in_progress) {
         int n = WiFi.scanComplete();
+        uint32_t elapsed = millis() - s_wifi_scan_started_ms;
         if (n >= 0) {
+            populateScanResults(n);
             scan_in_progress = false;
-            scanned_count = min(n, 16);
-            for (int i = 0; i < scanned_count; ++i) {
-                scanned_networks[i].ssid = WiFi.SSID(i);
-                scanned_networks[i].rssi = WiFi.RSSI(i);
-                scanned_networks[i].encrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
-            }
-            WiFi.scanDelete();
             ui.forceRedraw();
-        } else if (n == WIFI_SCAN_FAILED || (millis() - s_wifi_scan_started_ms > 10000)) {
+        } else if (n == WIFI_SCAN_FAILED && elapsed >= 400) {
+            // Work around Arduino-ESP32 2.0.x transient async WIFI_SCAN_FAILED race
+            if (s_wifi_scan_retries < 2) {
+                s_wifi_scan_retries++;
+                WiFi.scanDelete();
+                delay(60);
+                int r = WiFi.scanNetworks(true, false, false, 200);
+                s_wifi_scan_started_ms = millis();
+                if (r == WIFI_SCAN_FAILED && s_wifi_scan_retries >= 2) {
+                    scan_in_progress = false;
+                    scanned_count = 0;
+                    ui.forceRedraw();
+                }
+            } else {
+                scan_in_progress = false;
+                scanned_count = 0;
+                WiFi.scanDelete();
+                ui.forceRedraw();
+            }
+        } else if (elapsed > 10000) {
             scan_in_progress = false;
             scanned_count = 0;
             WiFi.scanDelete();

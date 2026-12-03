@@ -2035,7 +2035,7 @@ void UICore::handleConnectivityInput() {
             settings_submenu = SettingsSubmenu::WIFI_SCAN;
             settings_selection = 0;
             settings_scroll_offset = 0;
-            wifiPortal.startScan();
+            wifiPortal.startScan(true);
         } else if (settings_selection == 3) {
             SettingsData& s = settingsManager.get();
             s.ble_enabled = !s.ble_enabled;
@@ -2084,7 +2084,7 @@ void UICore::handleWifiScanInput() {
     if (ok_evt == BTN_EVT_SHORT_PRESS) {
         if (count == 0) {
             soundManager.playNavSelect();
-            wifiPortal.startScan();
+            wifiPortal.startScan(true);
             needs_redraw = true;
             return;
         }
@@ -2152,7 +2152,7 @@ void UICore::handleWifiDetailsInput() {
             settings_submenu = SettingsSubmenu::WIFI_SCAN;
             settings_selection = 0;
             settings_scroll_offset = 0;
-            wifiPortal.startScan();
+            wifiPortal.startScan(true);
         }
         needs_redraw = true;
     }
@@ -4736,6 +4736,8 @@ void UICore::handleReconMainInput() {
                 break;
             case 1:
                 recon_submenu = ReconSubmenu::WIFI_SPECTRUM;
+                showToast("[SCANNING 2.4G...]", 1000);
+                displayManager.update();
                 wirelessRecon.startChannelScan();
                 break;
             case 2:
@@ -4837,8 +4839,9 @@ void UICore::handleWifiSpectrumInput() {
     ButtonEvent ok_evt = btnManager.getEvent(BTN_ID_OK);
     if (ok_evt == BTN_EVT_SHORT_PRESS) {
         soundManager.playNavSelect();
+        showToast("[SCANNING 2.4G...]", 1000);
+        displayManager.update();
         wirelessRecon.startChannelScan();
-        showToast("[SCANNING...]", 1000);
         needs_redraw = true;
     }
 }
