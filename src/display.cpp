@@ -2648,6 +2648,26 @@ void DisplayManager::drawAppWeather() {
         String dotStr = "PLEASE WAIT";
         for (int i = 0; i < dots; i++) dotStr += ".";
         oled.drawStr(10, 54, dotStr.c_str());
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            drawIpsHeaderBar("OPENWEATHER", "SYNC", th, th.accent_secondary);
+            drawIpsBentoCard(14, 34, 212, 80, 14, th.card, th.accent_secondary);
+            drawIpsWeatherArt(48, 72, "cloud", th, qclock.getHour());
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("FETCHING OWM...", 76, 62);
+            for (int d = 0; d < 4; d++) {
+                s_ips_canvas.fillCircle(84 + d * 14, 86, 3, (d <= dots) ? th.accent_primary : th.dim);
+            }
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
         return;
     }
 
@@ -2677,11 +2697,7 @@ void DisplayManager::drawAppWeather() {
 
         oled.setFont(u8g2_font_4x6_tr);
         oled.drawStr(4, 60, "[UP/DN] ONLINE WEATHER   (1/2)");
-        return;
-    }
-
-    // Page 2: OpenWeatherMap Online API (Header removed to prevent status bar collision)
-    if (wd.valid) {
+    } else if (wd.valid) {
         const char* unit_sym = (cfg.owm_units == "imperial") ? "\260F" : "\260C";
         char temp_str[16];
         snprintf(temp_str, sizeof(temp_str), "%.1f%s", wd.temperature, unit_sym);
@@ -2714,6 +2730,137 @@ void DisplayManager::drawAppWeather() {
         oled.drawStr(4, 42, "Connect Wi-Fi to fetch");
         oled.drawStr(4, 60, "[OK] SYNC NOW  [UP/DN] (2/2)");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        s_ips_canvas.setTextSize(1);
+
+        const char* badge = (page == 0) ? "1/2" : "2/2";
+        drawIpsHeaderBar((page == 0) ? "LOCAL WEATHER" : "OPENWEATHER", badge, th, th.warn);
+
+        if (page == 0) {
+            if (sensors.isBmeOk()) {
+                EnvironmentData env = sensors.getEnvData();
+                uint16_t tcol = (env.temperature >= 30.0f) ? th.alert : ((env.temperature <= 16.0f) ? th.accent_secondary : th.warn);
+                drawIpsBentoCard(8, 28, 114, 68, 12, th.card, tcol);
+
+                // Thermometer Art
+                s_ips_canvas.fillSmoothRoundRect(20, 40, 8, 34, 4, th.text_primary);
+                s_ips_canvas.fillSmoothCircle(24, 76, 8, tcol);
+                s_ips_canvas.fillRect(22, 52, 4, 24, tcol);
+
+                char temp_str[16];
+                snprintf(temp_str, sizeof(temp_str), "%.1fC", env.temperature);
+                s_ips_canvas.setFont(&fonts::Font4);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(tcol);
+                s_ips_canvas.drawString(temp_str, 38, 56);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextColor(th.text_secondary);
+                s_ips_canvas.drawString("BME280 TEMP", 38, 82);
+
+                // Humidity Tile
+                drawIpsBentoCard(128, 28, 104, 31, 9, th.card, th.accent_secondary);
+                s_ips_canvas.fillSmoothCircle(141, 46, 5, th.accent_secondary);
+                s_ips_canvas.fillTriangle(136, 45, 146, 45, 141, 36, th.accent_secondary);
+                char h_str[16];
+                snprintf(h_str, sizeof(h_str), "%.0f%% HUM", env.humidity);
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(th.text_primary);
+                s_ips_canvas.drawString(h_str, 152, 43);
+
+                // Pressure Tile
+                drawIpsBentoCard(128, 65, 104, 31, 9, th.card, th.accent_cute);
+                s_ips_canvas.drawCircle(141, 80, 6, th.accent_cute);
+                s_ips_canvas.drawLine(141, 80, 145, 76, th.warn);
+                char p_str[16];
+                snprintf(p_str, sizeof(p_str), "%.0f hPa", env.pressure);
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(th.text_primary);
+                s_ips_canvas.drawString(p_str, 152, 80);
+            } else {
+                drawIpsBentoCard(10, 30, 220, 64, 12, th.card, th.alert);
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.alert);
+                s_ips_canvas.drawString("BME280 NOT DETECTED", 120, 52);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextColor(th.text_secondary);
+                s_ips_canvas.drawString("Check Grove I2C (GPIO 9/10)", 120, 72);
+            }
+            s_ips_canvas.fillSmoothRoundRect(8, 102, 224, 20, 7, th.bg_alt);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString("[UP/DN] SWITCH TO ONLINE WEATHER", 120, 112);
+        } else if (wd.valid) {
+            const char* unit_sym = (cfg.owm_units == "imperial") ? "F" : "C";
+            drawIpsBentoCard(8, 28, 134, 68, 12, th.card, th.warn);
+            drawIpsWeatherArt(34, 52, wd.condition, th, qclock.getHour());
+
+            char temp_str[16];
+            snprintf(temp_str, sizeof(temp_str), "%.1f%s", wd.temperature, unit_sym);
+            s_ips_canvas.setFont(&fonts::Font4);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString(temp_str, 58, 50);
+
+            String cond = wd.condition;
+            if (cond.length() > 14) cond = cond.substring(0, 14);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString(cond.c_str(), 18, 80);
+
+            // Right Metric Pills
+            const char* wind_unit = (cfg.owm_units == "imperial") ? "mph" : "m/s";
+            char vbuf[20];
+            drawIpsBentoCard(148, 28, 84, 20, 6, th.card, th.accent_secondary);
+            snprintf(vbuf, sizeof(vbuf), "HUM %d%%", wd.humidity);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString(vbuf, 190, 38);
+
+            drawIpsBentoCard(148, 52, 84, 20, 6, th.card, th.good);
+            snprintf(vbuf, sizeof(vbuf), "W %.1f%s", wd.wind_speed, wind_unit);
+            s_ips_canvas.setTextColor(th.good);
+            s_ips_canvas.drawString(vbuf, 190, 62);
+
+            drawIpsBentoCard(148, 76, 84, 20, 6, th.card, th.warn);
+            snprintf(vbuf, sizeof(vbuf), "FL %.0f%s", wd.feels_like, unit_sym);
+            s_ips_canvas.setTextColor(th.warn);
+            s_ips_canvas.drawString(vbuf, 190, 86);
+
+            s_ips_canvas.fillSmoothRoundRect(8, 102, 224, 20, 7, th.bg_alt);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.good);
+            s_ips_canvas.drawString("[OK] SYNC NOW   [UP/DN] LOCAL", 120, 112);
+        } else {
+            drawIpsBentoCard(10, 30, 220, 64, 12, th.card, th.accent_secondary);
+            drawIpsWeatherArt(42, 62, "cloud", th, qclock.getHour());
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("NO WEATHER DATA", 68, 52);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("Connect Wi-Fi to fetch OWM", 68, 72);
+
+            s_ips_canvas.fillSmoothRoundRect(8, 102, 224, 20, 7, th.bg_alt);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.warn);
+            s_ips_canvas.drawString("[OK] SYNC NOW   [UP/DN] LOCAL", 120, 112);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompass() {
@@ -5472,6 +5619,76 @@ void DisplayManager::drawAppBme() {
     oled.drawStr(112, 63, pg);
 }
 
+#if QWATCH_M5STICKS3
+static void drawIpsBmeSparkPage(const char* title, const char* badge, const char* value_str,
+                                const float* data, int count, float min_val, float max_val,
+                                uint16_t accent_col) {
+    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+    drawIpsHeaderBar(title, badge, th, accent_col);
+
+    // Top Value Pill
+    drawIpsBentoCard(8, 27, 224, 29, 8, th.card, accent_col);
+    s_ips_canvas.setFont(&fonts::Font4);
+    s_ips_canvas.setTextDatum(ML_DATUM);
+    s_ips_canvas.setTextColor(accent_col);
+    s_ips_canvas.drawString(value_str, 16, 42);
+
+    if (count >= 2) {
+        char mm[28];
+        snprintf(mm, sizeof(mm), "%.1f..%.1f", min_val, max_val);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString(mm, 224, 42);
+    }
+
+    // Sparkline Graph Card
+    const int gx = 8;
+    const int gy = 60;
+    const int gw = 224;
+    const int gh = 63;
+    drawIpsBentoCard(gx, gy, gw, gh, 9, th.card, th.card_border);
+
+    // Subtle grid lines
+    s_ips_canvas.drawFastHLine(gx + 6, gy + 16, gw - 12, th.dim);
+    s_ips_canvas.drawFastHLine(gx + 6, gy + 32, gw - 12, th.dim);
+    s_ips_canvas.drawFastHLine(gx + 6, gy + 48, gw - 12, th.dim);
+
+    if (count < 2) {
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("RECORDING HISTORY...", gx + gw / 2, gy + gh / 2);
+    } else {
+        float span = max_val - min_val;
+        if (span < 0.01f) span = 1.0f;
+        const int plot_x = gx + 10;
+        const int plot_w = gw - 20;
+        const int plot_top = gy + 8;
+        const int plot_h = gh - 16;
+
+        int prev_x = plot_x;
+        int prev_y = plot_top + plot_h - static_cast<int>(((data[0] - min_val) / span) * plot_h);
+        for (int i = 1; i < count; i++) {
+            int cx = plot_x + (i * plot_w) / (count - 1);
+            int cy = plot_top + plot_h - static_cast<int>(((data[i] - min_val) / span) * plot_h);
+            if (cy < plot_top) cy = plot_top;
+            if (cy > plot_top + plot_h) cy = plot_top + plot_h;
+            s_ips_canvas.drawLine(prev_x, prev_y, cx, cy, accent_col);
+            s_ips_canvas.drawLine(prev_x, prev_y + 1, cx, cy + 1, accent_col);
+            prev_x = cx;
+            prev_y = cy;
+        }
+        s_ips_canvas.fillSmoothCircle(prev_x, prev_y, 3, th.text_primary);
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+#endif
+
 void DisplayManager::drawBmePage1Pressure() {
     EnvironmentData env = sensors.getEnvData();
 
@@ -5502,6 +5719,14 @@ void DisplayManager::drawBmePage1Pressure() {
     }
 
     drawBmeGraph(oled, press_data, count, min_val, max_val, "hPa");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        drawIpsBmeSparkPage("BAROMETER", "1/5", buf, press_data, count, min_val, max_val, th.accent_cute);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawBmePage2Humidity() {
@@ -5533,6 +5758,14 @@ void DisplayManager::drawBmePage2Humidity() {
     }
 
     drawBmeGraph(oled, hum_data, count, min_val, max_val, "%%");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        drawIpsBmeSparkPage("HYGROMETER", "2/5", buf, hum_data, count, min_val, max_val, th.accent_secondary);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawBmePage3Temperature() {
@@ -5564,6 +5797,16 @@ void DisplayManager::drawBmePage3Temperature() {
     }
 
     drawBmeGraph(oled, temp_data, count, min_val, max_val, "\260C");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        char ips_buf[32];
+        snprintf(ips_buf, sizeof(ips_buf), "%.1f C", env.temperature);
+        drawIpsBmeSparkPage("THERMOMETER", "3/5", ips_buf, temp_data, count, min_val, max_val, th.warn);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawBmePage4Altitude() {
@@ -5594,6 +5837,46 @@ void DisplayManager::drawBmePage4Altitude() {
     } else if (st == BmeHeightState::PAUSED) {
         oled.drawStr(4, 52, "[PAUSED]    OK:RESUME");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("RELATIVE ALTITUDE", "4/5", th, th.good);
+
+        drawIpsBentoCard(8, 28, 224, 68, 12, th.card, th.card_border);
+
+        // Layered color mountains & snow cap + summit flag
+        s_ips_canvas.fillTriangle(142, 90, 178, 38, 214, 90, th.accent_secondary);
+        s_ips_canvas.fillTriangle(168, 53, 178, 38, 188, 53, th.text_primary);
+        s_ips_canvas.fillTriangle(184, 90, 206, 54, 226, 90, th.good);
+        s_ips_canvas.fillTriangle(199, 65, 206, 54, 213, 65, th.text_primary);
+        s_ips_canvas.drawFastVLine(178, 30, 9, th.text_primary);
+        s_ips_canvas.fillTriangle(179, 30, 179, 36, 187, 33, th.alert);
+
+        s_ips_canvas.setFont(&fonts::Font4);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(buf, 18, 56);
+
+        const char* st_txt = (st == BmeHeightState::MEASURING) ? "MEASURING" : ((st == BmeHeightState::PAUSED) ? "PAUSED" : "READY");
+        uint16_t st_col = (st == BmeHeightState::MEASURING) ? th.good : ((st == BmeHeightState::PAUSED) ? th.warn : th.accent_secondary);
+        s_ips_canvas.fillSmoothRoundRect(18, 72, 74, 16, 5, st_col);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.bg);
+        s_ips_canvas.drawString(st_txt, 55, 80);
+
+        s_ips_canvas.fillSmoothRoundRect(8, 102, 224, 20, 7, th.bg_alt);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        const char* hint = (st == BmeHeightState::OFF) ? "[OK] SET ZERO / REF" : ((st == BmeHeightState::MEASURING) ? "[OK] PAUSE" : "[OK] RESUME");
+        s_ips_canvas.drawString(hint, 120, 112);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawBmePage5Info() {
@@ -5614,6 +5897,45 @@ void DisplayManager::drawBmePage5Info() {
 
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(4, 60, "[UP/DN]: OFFSET  [OK]: RESET");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("SENSOR TUNING", "5/5", th, ok ? th.good : th.alert);
+
+        drawIpsBentoCard(8, 28, 224, 22, 7, th.card, ok ? th.good : th.alert);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("BME280 STATUS", 16, 39);
+        drawIpsValueBadge(224, 39, ok ? "ACTIVE" : "OFF", th, true);
+
+        drawIpsBentoCard(8, 54, 224, 22, 7, th.card, th.card_border);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("TEMP OFFSET", 16, 65);
+        snprintf(buf, sizeof(buf), "%+.1f C", sensors.getTempOffset());
+        drawIpsValueBadge(224, 65, buf, th, true);
+
+        drawIpsBentoCard(8, 80, 224, 22, 7, th.card, th.card_border);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("SEA LEVEL REF", 16, 91);
+        snprintf(buf, sizeof(buf), "%.1f hPa", sensors.getReferencePressure());
+        drawIpsValueBadge(224, 91, buf, th, true);
+
+        s_ips_canvas.fillSmoothRoundRect(8, 106, 224, 17, 6, th.bg_alt);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("[UP/DN] OFFSET   [OK] RESET", 120, 114);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 
