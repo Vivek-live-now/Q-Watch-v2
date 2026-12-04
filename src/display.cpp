@@ -3149,6 +3149,28 @@ void DisplayManager::drawHealthPage1Live() {
         oled.drawStr(6, 42, "I2C 0x57 NACK / NOT FOUND");
         oled.drawStr(6, 52, "Check 3.3V power & pullup");
         oled.drawStr(6, 62, "OK:RETRY PROBE  CANCEL:BACK");
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            drawIpsHeaderBar("HEALTH MONITOR", "OFF", th, th.alert);
+            drawIpsBentoCard(10, 29, 220, 66, 12, th.card, th.alert);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.alert);
+            s_ips_canvas.drawString("MAX30102 NOT DETECTED", 120, 48);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("I2C 0x57 NACK / Check 3.3V Grove", 120, 68);
+            s_ips_canvas.fillSmoothRoundRect(8, 102, 224, 20, 7, th.bg_alt);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString("[OK] RETRY PROBE   [BACK] EXIT", 120, 112);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
         return;
     }
 
@@ -3162,6 +3184,39 @@ void DisplayManager::drawHealthPage1Live() {
         String tempStr = "SENSOR TEMP: " + String(m.temperature, 1) + " C";
         oled.drawStr(6, 52, tempStr.c_str());
         oled.drawStr(6, 62, "Touch MAX30102 firmly");
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            drawIpsHeaderBar("HEALTH MONITOR", "WAIT", th, th.accent_cute);
+            drawIpsBentoCard(10, 29, 220, 66, 12, th.card, th.accent_cute);
+
+            // Cute Heart Icon
+            int hx = 40, hy = 58;
+            s_ips_canvas.fillSmoothCircle(hx - 5, hy - 3, 6, th.alert);
+            s_ips_canvas.fillSmoothCircle(hx + 5, hy - 3, 6, th.alert);
+            s_ips_canvas.fillTriangle(hx - 11, hy - 1, hx + 11, hy - 1, hx, hy + 11, th.alert);
+
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("PLACE FINGER", 66, 48);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString(diag_buf, 66, 66);
+            s_ips_canvas.setTextColor(th.warn);
+            s_ips_canvas.drawString(tempStr.c_str(), 66, 80);
+
+            s_ips_canvas.fillSmoothRoundRect(8, 102, 224, 20, 7, th.bg_alt);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("Touch MAX30102 firmly   [UP/DN] HIST", 120, 112);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
         return;
     }
 
@@ -3237,6 +3292,91 @@ void DisplayManager::drawHealthPage1Live() {
         oled.drawCircle(122, 46, 2);
     }
     oled.drawStr(102, 59, "1/2");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("HEALTH MONITOR", "1/2", th, th.alert);
+
+        // Top Left BPM Card
+        drawIpsBentoCard(8, 27, 108, 32, 8, th.card, th.alert);
+        bool beat = max30102Manager.isBeating();
+        int hr_r = beat ? 5 : 4;
+        s_ips_canvas.fillSmoothCircle(23 - hr_r + 1, 41, hr_r, th.alert);
+        s_ips_canvas.fillSmoothCircle(23 + hr_r - 1, 41, hr_r, th.alert);
+        s_ips_canvas.fillTriangle(23 - hr_r * 2 + 1, 42, 23 + hr_r * 2 - 1, 42, 23, 42 + hr_r * 2, th.alert);
+
+        char bpm_num[16];
+        snprintf(bpm_num, sizeof(bpm_num), "%s", m.bpm > 0 ? String(m.bpm).c_str() : "--");
+        s_ips_canvas.setFont(&fonts::Font4);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(bpm_num, 40, 44);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.alert);
+        s_ips_canvas.drawString("BPM", 90, 44);
+
+        // Top Right SpO2 Card
+        drawIpsBentoCard(122, 27, 110, 32, 8, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("SpO2", 130, 36);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(m.spo2 > 0 ? (String(m.spo2) + "%").c_str() : "--%", 224, 37);
+        s_ips_canvas.fillRoundRect(130, 49, 94, 5, 2, th.dim);
+        if (m.spo2 > 0) {
+            int sw = (m.spo2 * 94) / 100;
+            if (sw > 94) sw = 94;
+            s_ips_canvas.fillRoundRect(130, 49, sw, 5, 2, th.accent_secondary);
+        }
+
+        // Bottom Left PPG Waveform Card
+        const int gx2 = 8, gy2 = 64, gw2 = 176, gh2 = 59;
+        drawIpsBentoCard(gx2, gy2, gw2, gh2, 9, th.card, th.card_border);
+        s_ips_canvas.drawFastHLine(gx2 + 6, gy2 + gh2 / 2, gw2 - 12, th.dim);
+        auto getIpsY = [&](uint8_t samp) -> int {
+            if (span >= 6) {
+                int y = (gy2 + gh2 - 6) - ((static_cast<int>(samp - min_w) * (gh2 - 12)) / span);
+                if (y < gy2 + 6) y = gy2 + 6;
+                if (y > gy2 + gh2 - 6) y = gy2 + gh2 - 6;
+                return y;
+            }
+            return gy2 + gh2 / 2;
+        };
+        int ipx = gx2 + 6;
+        int ipy = getIpsY(waveform[0]);
+        for (int i = 1; i < 64; i++) {
+            int cx = gx2 + 6 + (i * (gw2 - 12)) / 63;
+            int cy = getIpsY(waveform[i]);
+            s_ips_canvas.drawLine(ipx, ipy, cx, cy, th.alert);
+            s_ips_canvas.drawLine(ipx, ipy + 1, cx, cy + 1, th.alert);
+            ipx = cx;
+            ipy = cy;
+        }
+        s_ips_canvas.fillSmoothCircle(ipx, ipy, 2, th.text_primary);
+
+        // Bottom Right Die Temp & Pulse Pill
+        drawIpsBentoCard(190, 64, 42, 59, 9, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("DIE", 211, 75);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.warn);
+        char dt_buf[12];
+        snprintf(dt_buf, sizeof(dt_buf), "%.0fC", m.temperature);
+        s_ips_canvas.drawString(dt_buf, 211, 90);
+        s_ips_canvas.fillSmoothCircle(211, 109, 5, beat ? th.alert : th.dim);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawHealthPage2History() {
@@ -3297,6 +3437,26 @@ void DisplayManager::drawHealthPage2History() {
         oled.drawStr(10, 36, "(NO DATA FOR TODAY)");
         oled.setFont(u8g2_font_4x6_tr);
         oled.drawStr(10, 50, "Enable Auto Rec in Settings");
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            const char* htitle = (graph_idx == 0) ? "TODAY: HEART RATE" : ((graph_idx == 1) ? "TODAY: SPO2" : "TODAY: TEMP");
+            drawIpsHeaderBar(htitle, "2/2", th, th.accent_secondary);
+            drawIpsBentoCard(14, 34, 212, 74, 12, th.card, th.card_border);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("NO DATA FOR TODAY", 120, 60);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("Enable Auto Record in Settings", 120, 82);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
         return;
     }
 
@@ -3342,6 +3502,20 @@ void DisplayManager::drawHealthPage2History() {
 
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(116, 60, "2/2");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        const char* htitle = (graph_idx == 0) ? "TODAY: HEART RATE" : ((graph_idx == 1) ? "TODAY: SPO2" : "TODAY: TEMP");
+        uint16_t hcol = (graph_idx == 0) ? th.alert : ((graph_idx == 1) ? th.accent_secondary : th.warn);
+        char lbuf[16];
+        if (graph_idx == 0) snprintf(lbuf, sizeof(lbuf), "%.0f BPM", latest_val);
+        else if (graph_idx == 1) snprintf(lbuf, sizeof(lbuf), "%.0f %%", latest_val);
+        else snprintf(lbuf, sizeof(lbuf), "%.1f C", latest_val);
+        drawIpsBmeSparkPage(htitle, "2/2", lbuf, data, valid_count, min_val, max_val, hcol);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 
@@ -4828,6 +5002,69 @@ void DisplayManager::drawBatteryPageHud() {
     // Bottom navigation hint
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(4, 63, "[DN] PROFILES  [OK] REFRESH");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("POWER COCKPIT", "1/5", th, th.good);
+
+        bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+        uint16_t bcol = chg ? th.good : ((pct <= 20) ? th.alert : ((pct <= 45) ? th.warn : th.good));
+
+        // Left Radial SoC Arc Gauge Card
+        drawIpsBentoCard(8, 27, 94, 72, 12, th.card, bcol);
+        const int arc_cx = 55;
+        const int arc_cy = 58;
+        s_ips_canvas.fillArc(arc_cx, arc_cy, 20, 26, 0, 360, th.dim);
+        drawIpsArcSweep(arc_cx, arc_cy, 20, 26, 270, (pct * 360) / 100, bcol);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(pct_buf, arc_cx, arc_cy);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(bcol);
+        s_ips_canvas.drawString(chg ? "CHARGING" : "BATTERY", arc_cx, 90);
+
+        // Right Telemetry Cards
+        drawIpsBentoCard(108, 27, 124, 22, 6, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(vol_buf, 115, 38);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(th.warn);
+        char t_ips[16];
+        snprintf(t_ips, sizeof(t_ips), "%.1fC", battery.getCoreTemperature());
+        s_ips_canvas.drawString(t_ips, 225, 38);
+
+        drawIpsBentoCard(108, 52, 124, 22, 6, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("EST", 115, 63);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(run_str, 225, 63);
+
+        drawIpsBentoCard(108, 77, 124, 22, 6, th.card, th.accent_primary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("MODE", 115, 88);
+        drawIpsValueBadge(225, 88, prof_name, th, true);
+
+        s_ips_canvas.fillSmoothRoundRect(8, 104, 224, 19, 6, th.bg_alt);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("[DN] PROFILES   [OK] REFRESH", 120, 113);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawBatteryPageProfiles() {
@@ -4934,6 +5171,48 @@ void DisplayManager::drawBatteryPageUlp() {
 
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(4, 63, "[UP] PERIPH  [CANCEL] HUD");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("ULP RISC-V COP", "5/5", th, enabled ? th.good : th.warn);
+
+        drawIpsBentoCard(8, 27, 224, 22, 7, th.card, enabled ? th.good : th.card_border);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("ULP SENTRY", 16, 38);
+        drawIpsValueBadge(224, 38, enabled ? "ON" : "OFF", th, true);
+
+        drawIpsBentoCard(8, 53, 224, 22, 7, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("RTC RAM", 16, 64);
+        char rbuf[24];
+        snprintf(rbuf, sizeof(rbuf), "%u/8192B", (unsigned)t.rtc_mem_used_bytes);
+        drawIpsValueBadge(224, 64, rbuf, th, true);
+
+        drawIpsBentoCard(8, 79, 224, 22, 7, th.card, th.accent_cute);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("WAKE TRIGGERS", 16, 90);
+        char wbuf[16];
+        snprintf(wbuf, sizeof(wbuf), "%lu", (unsigned long)t.wake_count);
+        drawIpsValueBadge(224, 90, wbuf, th, true);
+
+        s_ips_canvas.fillSmoothRoundRect(8, 105, 224, 18, 6, th.bg_alt);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("[OK] TOGGLE   [UP] PERIPH   [BACK] HUD", 120, 114);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppBattery() {
