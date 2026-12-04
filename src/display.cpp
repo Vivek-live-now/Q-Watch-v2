@@ -4871,7 +4871,7 @@ void DisplayManager::drawAppIR() {
                     int fw = (pct * 196) / 100;
                     if (fw > 2) s_ips_canvas.fillRoundRect(22, 80, fw, 10, 4, th.alert);
 
-                    s_ips_canvas.setTextColor(th.text_muted);
+                    s_ips_canvas.setTextColor(th.text_secondary);
                     s_ips_canvas.drawString("[CANCEL] ABORT BLAST", 20, 102);
                     drawIpsBottomStrip(th);
                     setIpsFullFrameReady(true);
@@ -5123,7 +5123,7 @@ void DisplayManager::drawAppIR() {
 #if QWATCH_M5STICKS3
                 if (isIpsColorMode()) {
                     const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
-                    drawIpsIrCard(title, "0 ITEM", th.text_muted, empty_msg, "SAVE OR SEND IR SIGNALS FIRST", "[CANCEL] BACK TO MENU", th.accent_secondary);
+                    drawIpsIrCard(title, "0 ITEM", th.text_secondary, empty_msg, "SAVE OR SEND IR SIGNALS FIRST", "[CANCEL] BACK TO MENU", th.accent_secondary);
                 }
 #endif
                 break;
@@ -7472,6 +7472,27 @@ void DisplayManager::drawPolySynth() {
 
 void DisplayManager::drawAppMochi() {
     mochiPet.render(oled);
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        if (mochiPet.getSubmode() == MochiSubmode::INTERACTIVE && mochiPet.isPlayingAnim()) {
+            if (animEngine.isColorFormat()) {
+                // QANC frame already drawn into s_ips_canvas by animEngine.drawFrame()
+                s_ips_canvas.fillSmoothRoundRect(6, 5, 76, 15, 4, uiRgb565(12, 18, 34));
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(uiRgb565(255, 224, 140));
+                s_ips_canvas.drawString(mochiPet.getEmoteName(mochiPet.getEmote()), 44, 12);
+                s_ips_canvas.setTextDatum(TL_DATUM);
+                setDirectColorActive(false);
+                setIpsFullFrameReady(true);
+            }
+            return;
+        }
+        mochiPet.renderIps(s_ips_canvas);
+        setDirectColorActive(false);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppWireless() {
@@ -7767,12 +7788,12 @@ void DisplayManager::drawBleRadar() {
             s_ips_canvas.fillRoundRect(118, 83, 106, 9, 3, th.bg);
             if (fill_w > 2) s_ips_canvas.fillRoundRect(119, 84, fill_w, 7, 2, bcol);
 
-            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.setTextColor(th.text_secondary);
             s_ips_canvas.drawString("[OK] CYCLE TARGET", 118, 102);
         } else {
             s_ips_canvas.setFont(&fonts::Font2);
             s_ips_canvas.setTextDatum(MC_DATUM);
-            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.setTextColor(th.text_secondary);
             s_ips_canvas.drawString("NO TARGET", 171, 64);
             s_ips_canvas.setFont(&fonts::Font0);
             s_ips_canvas.drawString("[OK] SCAN / LOCK", 171, 86);
@@ -7872,7 +7893,7 @@ void DisplayManager::drawWifiSpectrum() {
         for (int i = 0; i < 13; i++) {
             char cnum[4];
             snprintf(cnum, sizeof(cnum), "%d", i + 1);
-            s_ips_canvas.setTextColor((i + 1 == best_ch) ? th.good : th.text_muted);
+            s_ips_canvas.setTextColor((i + 1 == best_ch) ? th.good : th.text_secondary);
             s_ips_canvas.drawString(cnum, 18 + i * 17, 114);
         }
 
@@ -7964,7 +7985,7 @@ void DisplayManager::drawDeauthDetect() {
             s_ips_canvas.setTextColor(th.text_primary);
             snprintf(buf, sizeof(buf), "RSSI: %d dBm   REASON: 0x%02X", evt.rssi, evt.reason_code);
             s_ips_canvas.drawString(buf, 16, 86);
-            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.setTextColor(th.text_secondary);
             s_ips_canvas.drawString("[UP/DN] CH   [OK] RESET STATS", 16, 104);
         } else {
             s_ips_canvas.fillSmoothRoundRect(8, 27, 224, 94, 8, th.card);
@@ -7987,7 +8008,7 @@ void DisplayManager::drawDeauthDetect() {
             s_ips_canvas.drawString(b2, 16, 84);
 
             s_ips_canvas.setFont(&fonts::Font0);
-            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.setTextColor(th.text_secondary);
             s_ips_canvas.drawString("[UP/DN] CH   [OK] RESET STATS", 16, 106);
         }
 

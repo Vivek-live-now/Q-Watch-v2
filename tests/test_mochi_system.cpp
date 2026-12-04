@@ -133,7 +133,28 @@ int main() {
     assert(!pet.isSleeping());
     assert(pet.getEmote() == MochiEmote::HAPPY);
     assert(pet.getLastPlayedSound() == MochiSound::WAKEUP);
-    printf("  [PASS] Petting, feeding, XP progression, and sleep lifecycle verified.\n");
+
+    // Mini-play & Cockpit dock interactions
+    uint16_t pre_play_xp = pet.getFriendshipXP();
+    pet.play();
+    assert(pet.isPlayingMini());
+    assert(pet.getEmote() == MochiEmote::EXCITED);
+    assert(pet.getLastPlayedSound() == MochiSound::GIGGLE);
+    assert(pet.getFriendshipXP() > pre_play_xp || pet.getFriendshipLevel() > 1);
+    for (int f = 0; f < 80; f++) pet.update(0.033f);
+    assert(!pet.isPlayingMini());
+
+    assert(pet.getHudDockSel() == 0);
+    pet.cycleHudDock(1);
+    assert(pet.getHudDockSel() == 1);
+    pet.cycleHudDock(-2);
+    assert(pet.getHudDockSel() == 4);
+    pet.toggleHud();
+    assert(pet.getSubmode() == MochiSubmode::STATS_HUD);
+    assert(!pet.isPlayingAnim());
+    pet.toggleHud();
+    assert(pet.getSubmode() == MochiSubmode::INTERACTIVE);
+    printf("  [PASS] Petting, feeding, mini-play, dock cycling, XP & sleep lifecycle verified.\n");
 
     // -------------------------------------------------------------
     // Test 5: Headless 128x64 Buffer Rendering & Zero Memory Leaks

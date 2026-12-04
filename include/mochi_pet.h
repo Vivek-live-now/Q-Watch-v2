@@ -8,6 +8,10 @@
 #ifdef ARDUINO
 #include <Arduino.h>
 #include <U8g2lib.h>
+#include "hw_config.h"
+#if QWATCH_M5STICKS3
+#include <M5GFX.h>
+#endif
 #include "sensors.h"
 #include "sound_manager.h"
 #include "led_manager.h"
@@ -99,11 +103,13 @@ public:
     void begin();
     void update(float dt = 0.033f);
 
-    // Core Petting & Feeding Interactions
+    // Core Petting, Play & Feeding Interactions
     void pet();
     void feed();
+    void play();
     void toggleSleep();
     void wakeUp();
+    bool isPlayingMini() const { return mini_play_active; }
 
     // Emotion & Mood Controls
     void setEmote(MochiEmote emote, uint32_t duration_ms = 0);
@@ -147,12 +153,14 @@ public:
     bool isMuted() const { return is_muted; }
     MochiSound getLastPlayedSound() const { return last_sound; }
 
-    // Picker Navigation
+    // Picker & Cockpit Dock Navigation
     int getPickerSelection() const { return picker_selection; }
     int getPickerOffset() const { return picker_offset; }
     void pickerUp();
     void pickerDown();
     void pickerSelect();
+    uint8_t getHudDockSel() const { return hud_dock_sel; }
+    void cycleHudDock(int delta);
 
     // Animation & State checks
     bool isFeeding() const { return feeding_active; }
@@ -176,6 +184,9 @@ public:
     // Rendering Interface
 #ifdef ARDUINO
     void render(U8G2& display);
+#if QWATCH_M5STICKS3
+    void renderIps(M5Canvas& canvas);
+#endif
 #endif
     // Virtual rendering buffer for host test harness / headless verification (128x64, 1024 bytes)
     void renderToBuffer(uint8_t* buffer, int width = 128, int height = 64);
@@ -227,6 +238,10 @@ private:
 
     bool petting_active;
     float petting_timer;
+
+    bool mini_play_active;
+    float mini_play_timer;
+    uint8_t hud_dock_sel;
 
     // Emote override timer
     float emote_override_timer;

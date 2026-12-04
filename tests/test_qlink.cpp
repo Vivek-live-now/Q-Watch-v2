@@ -304,7 +304,14 @@ void test_mochi_anim_validation() {
     assert(qlink.validateAnimHeader(anim_buf, fsize, frames, delay, &err) == true);
     assert(frames > 0);
     assert(delay > 0);
-    assert(fsize == (long)(16 + (size_t)frames * 1024));
+    uint32_t magic = (uint32_t)anim_buf[0] | ((uint32_t)anim_buf[1] << 8) | ((uint32_t)anim_buf[2] << 16) | ((uint32_t)anim_buf[3] << 24);
+    size_t expected_stride = 1024;
+    if (magic == 0x434E4151U) { // QANC v2 color
+        uint8_t w = anim_buf[6], h = anim_buf[7];
+        uint16_t fmt = (uint16_t)anim_buf[14] | ((uint16_t)anim_buf[15] << 8);
+        expected_stride = (fmt == 1) ? ((size_t)w * h) : (32U + ((size_t)w * h + 1U) / 2U);
+    }
+    assert(fsize == (long)(16 + (size_t)frames * expected_stride));
     printf("  [PASS] Verified Mochi anim: frames=%u, delay=%u ms, total_size=%ld B\n", frames, delay, fsize);
     free(anim_buf);
 }

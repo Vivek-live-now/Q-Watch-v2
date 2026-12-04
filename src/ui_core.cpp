@@ -4913,35 +4913,6 @@ void UICore::handleMochiInput() {
     ButtonEvent ok_evt = btnManager.getEvent(BTN_ID_OK);
     ButtonEvent cancel_evt = btnManager.getEvent(BTN_ID_CANCEL);
 
-    if (mochiPet.isPlayingAnim()) {
-        if (cancel_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.toggleHud();
-            soundManager.playNavSelect();
-            needs_redraw = true;
-            return;
-        }
-        if (up_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.nextEmote();
-            needs_redraw = true;
-            return;
-        }
-        if (dn_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.prevEmote();
-            needs_redraw = true;
-            return;
-        }
-        if (ok_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.pet();
-            needs_redraw = true;
-            return;
-        }
-        if (ok_evt == BTN_EVT_LONG_PRESS) {
-            mochiPet.feed();
-            needs_redraw = true;
-            return;
-        }
-    }
-
     MochiSubmode sub = mochiPet.getSubmode();
 
     if (sub == MochiSubmode::INTERACTIVE) {
@@ -4949,6 +4920,7 @@ void UICore::handleMochiInput() {
             mochiPet.nextEmote();
             needs_redraw = true;
         } else if (up_evt == BTN_EVT_LONG_PRESS) {
+            mochiPet.stopAnim();
             mochiPet.setSubmode(MochiSubmode::EMOTE_PICKER);
             soundManager.playNavSelect();
             needs_redraw = true;
@@ -4956,6 +4928,7 @@ void UICore::handleMochiInput() {
             mochiPet.prevEmote();
             needs_redraw = true;
         } else if (dn_evt == BTN_EVT_LONG_PRESS) {
+            mochiPet.stopAnim();
             mochiPet.setSubmode(MochiSubmode::HELMET_PICKER);
             soundManager.playNavSelect();
             needs_redraw = true;
@@ -4966,34 +4939,46 @@ void UICore::handleMochiInput() {
             mochiPet.feed();
             needs_redraw = true;
         } else if (cancel_evt == BTN_EVT_SHORT_PRESS) {
+            mochiPet.stopAnim();
             mochiPet.toggleHud();
             soundManager.playNavSelect();
             needs_redraw = true;
         }
     } else if (sub == MochiSubmode::STATS_HUD) {
-        if (cancel_evt == BTN_EVT_SHORT_PRESS) {
+        if (cancel_evt == BTN_EVT_SHORT_PRESS || cancel_evt == BTN_EVT_LONG_PRESS) {
+            mochiPet.stopAnim();
+            mochiPet.setSubmode(MochiSubmode::INTERACTIVE);
             soundManager.playNavBack();
             current_state = UIState::MAIN_MENU;
             menu_selection = 13;
             menu_scroll_offset = 10;
             needs_redraw = true;
             return;
-        } else if (ok_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.loadMochiAnims();
-            mochiPet.setSubmode(MochiSubmode::ANIM_PICKER);
-            soundManager.playNavSelect();
-            needs_redraw = true;
         } else if (up_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.nextHelmet();
+            mochiPet.cycleHudDock(-1);
+            soundManager.playNavMove();
             needs_redraw = true;
         } else if (dn_evt == BTN_EVT_SHORT_PRESS) {
-            mochiPet.prevHelmet();
+            mochiPet.cycleHudDock(1);
+            soundManager.playNavMove();
             needs_redraw = true;
-        } else if (cancel_evt == BTN_EVT_LONG_PRESS) {
-            soundManager.playNavBack();
-            current_state = UIState::MAIN_MENU;
-            menu_selection = 13;
-            menu_scroll_offset = 10;
+        } else if (ok_evt == BTN_EVT_SHORT_PRESS) {
+            uint8_t dock = mochiPet.getHudDockSel();
+            if (dock == 0) {
+                mochiPet.setSubmode(MochiSubmode::INTERACTIVE);
+                mochiPet.play();
+            } else if (dock == 1) {
+                mochiPet.loadMochiAnims();
+                mochiPet.setSubmode(MochiSubmode::ANIM_PICKER);
+            } else if (dock == 2) {
+                mochiPet.nextHelmet();
+            } else if (dock == 3) {
+                mochiPet.setSubmode(MochiSubmode::INTERACTIVE);
+                mochiPet.toggleSleep();
+            } else {
+                mochiPet.toggleMute();
+            }
+            soundManager.playNavSelect();
             needs_redraw = true;
         }
     } else if (sub == MochiSubmode::EMOTE_PICKER || sub == MochiSubmode::HELMET_PICKER || sub == MochiSubmode::ANIM_PICKER) {
