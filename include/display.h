@@ -22,7 +22,7 @@ public:
 
 class DisplayManager {
 public:
-    DisplayManager() : mag_history_idx(0), display_dimmed(false), gdma_enabled(true), direct_color_active(false), ips_full_frame_ready(false), transition_active(false), transition_type(SIMD_TRANSITION_NONE), transition_start_time(0), transition_duration_ms(120) {
+    DisplayManager() : mag_history_idx(0), display_dimmed(false), gdma_enabled(true), direct_color_active(false), ips_full_frame_ready(false), transition_active(false), transition_type(SIMD_TRANSITION_NONE), transition_start_time(0), transition_duration_ms(120), carousel_last_sel(-1), carousel_anim_start_ms(0), carousel_anim_dir(0) {
         for(int i=0; i<64; i++) mag_history[i] = 0;
     }
 public:
@@ -59,6 +59,7 @@ public:
     void setIpsFullFrameReady(bool ready) { ips_full_frame_ready = ready; }
     bool isIpsFullFrameReady() const { return ips_full_frame_ready; }
     bool isIpsColorMode() const;
+    bool isCarouselAnimating() const;
 
 private:
     void drawAppHome();
@@ -197,6 +198,9 @@ private:
     uint16_t transition_duration_ms;
     uint8_t transition_old_buf[1024] __attribute__((aligned(16)));
     uint8_t transition_mask_buf[1024] __attribute__((aligned(16)));
+    int carousel_last_sel;
+    uint32_t carousel_anim_start_ms;
+    int carousel_anim_dir;
 };
 
 extern DisplayManager displayManager;

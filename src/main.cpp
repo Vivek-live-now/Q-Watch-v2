@@ -224,7 +224,8 @@ void loop() {
                             !displayManager.isDim() &&
                             settingsManager.get().power_profile_idx != 2 &&
                             (millis() - last_ui_draw >= 80));
-  bool active_app_update = ((ui.getState() == UIState::APP_COMPASS || ui.getState() == UIState::APP_MOTION || ui.getState() == UIState::APP_HEALTH || ui.getState() == UIState::APP_IR || ui.getState() == UIState::APP_RUNNING || clock_active || anim_active || wireless_active || vibe_active || synth_active || wifi_scan_active)
+  bool carousel_active = displayManager.isCarouselAnimating();
+  bool active_app_update = ((ui.getState() == UIState::APP_COMPASS || ui.getState() == UIState::APP_MOTION || ui.getState() == UIState::APP_HEALTH || ui.getState() == UIState::APP_IR || ui.getState() == UIState::APP_RUNNING || clock_active || anim_active || wireless_active || vibe_active || synth_active || wifi_scan_active || carousel_active)
                             && millis() - last_ui_draw >= 20);
 
   if (!ui.isDisplayOff() && ui.getState() != UIState::SLEEPING) {

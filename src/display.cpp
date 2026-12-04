@@ -27,6 +27,14 @@
 #include "wireframe_3d.h"
 #include "gdma_manager.h"
 #include "ui_theme.h"
+#include "ui_icons.h"
+
+#if QWATCH_M5STICKS3
+static void drawIpsBottomStrip(const UiThemePalette& th);
+static void drawIpsBentoCard(int x, int y, int w, int h, int r, uint16_t fill, uint16_t border);
+static void drawIpsArcSweep(int cx, int cy, int r0, int r1, int start_deg, int sweep_deg, uint16_t col);
+static void formatHomeTimeHhMm(const SettingsData& s, char* buf, size_t len, bool& is_pm, bool& is_12h);
+#endif
 
 #if QWATCH_M5STICKS3
 static uint8_t u8x8_m5_noop_cb(u8x8_t*, uint8_t, uint8_t, void*) {
@@ -525,6 +533,257 @@ bool DisplayManager::isIpsColorMode() const {
 #endif
 }
 
+bool DisplayManager::isCarouselAnimating() const {
+#if QWATCH_M5STICKS3
+    return isIpsColorMode() &&
+           ui.getState() == UIState::MAIN_MENU &&
+           carousel_anim_dir != 0 &&
+           (millis() - carousel_anim_start_ms) < 165;
+#else
+    return false;
+#endif
+}
+
+#if QWATCH_M5STICKS3
+static void drawIpsHeaderBar(const char* title, const char* right_badge, const UiThemePalette& th, uint16_t badge_col) {
+    s_ips_canvas.fillRect(0, 0, 240, 22, th.bg_alt);
+    s_ips_canvas.drawFastHLine(0, 22, 240, th.card_border);
+    s_ips_canvas.fillRoundRect(5, 4, 3, 14, 1, th.accent_primary);
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextSize(1);
+    s_ips_canvas.setTextDatum(ML_DATUM);
+    s_ips_canvas.setTextColor(th.text_primary);
+    s_ips_canvas.drawString(title ? title : "", 12, 11);
+
+    if (right_badge && right_badge[0] != '\0') {
+        int bw = s_ips_canvas.textWidth(right_badge) + 12;
+        if (bw < 34) bw = 34;
+        if (bw > 90) bw = 90;
+        s_ips_canvas.fillSmoothRoundRect(234 - bw, 3, bw, 16, 6, th.card);
+        s_ips_canvas.drawRoundRect(234 - bw, 3, bw, 16, 6, badge_col);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(badge_col);
+        s_ips_canvas.drawString(right_badge, 234 - bw / 2, 11);
+    }
+    s_ips_canvas.setTextDatum(TL_DATUM);
+}
+
+static void drawIpsValueBadge(int right_x, int cy, const char* val, const UiThemePalette& th, bool selected) {
+    if (!val || val[0] == '\0') return;
+
+    if (strcmp(val, "[*]") == 0) {
+        s_ips_canvas.fillSmoothCircle(right_x - 8, cy, 5, th.accent_primary);
+        s_ips_canvas.fillCircle(right_x - 8, cy, 2, th.bg);
+        return;
+    }
+    if (strcmp(val, "[ ]") == 0) {
+        s_ips_canvas.drawCircle(right_x - 8, cy, 5, th.dim);
+        return;
+    }
+
+    uint16_t pill_bg = th.bg_alt;
+    uint16_t pill_fg = th.accent_secondary;
+    if (strcmp(val, "ON") == 0 || strcmp(val, "[ON]") == 0 || strcmp(val, "RUN") == 0) {
+        pill_bg = th.good;
+        pill_fg = th.bg;
+    } else if (strcmp(val, "OFF") == 0 || strcmp(val, "[OFF]") == 0) {
+        pill_bg = selected ? th.bg : th.card;
+        pill_fg = th.text_secondary;
+    } else if (strcmp(val, ">") == 0) {
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(selected ? th.accent_primary : th.text_secondary);
+        s_ips_canvas.drawString(">", right_x - 2, cy);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        return;
+    }
+
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextSize(1);
+    int tw = s_ips_canvas.textWidth(val);
+    int pw = tw + 10;
+    if (pw > 96) pw = 96;
+    int px = right_x - pw;
+    s_ips_canvas.fillSmoothRoundRect(px, cy - 7, pw, 14, 5, pill_bg);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(pill_fg);
+    s_ips_canvas.drawString(val, px + pw / 2, cy);
+    s_ips_canvas.setTextDatum(TL_DATUM);
+}
+
+static void drawIpsStandardMenuImpl(const char* title, const char** items, int item_count, int selection, int offset, const String* str_vals, const char* const* cstr_vals) {
+    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+
+    char count_badge[16];
+    int disp_sel = (item_count > 0 && selection >= 0 && selection < item_count) ? (selection + 1) : 0;
+    snprintf(count_badge, sizeof(count_badge), "%d/%d", disp_sel, item_count);
+    drawIpsHeaderBar(title, count_badge, th, th.accent_primary);
+
+    for (int row = 0; row < 4; row++) {
+        int idx = offset + row;
+        if (idx >= item_count) break;
+        int ry = 27 + row * 24;
+        bool is_sel = (idx == selection);
+
+        if (is_sel) {
+            s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.card);
+            s_ips_canvas.drawRoundRect(6, ry, 218, 21, 7, th.accent_primary);
+            s_ips_canvas.fillRoundRect(9, ry + 4, 3, 13, 1, th.accent_cute);
+        } else {
+            s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.bg_alt);
+        }
+
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(is_sel ? th.text_primary : th.text_secondary);
+        s_ips_canvas.drawString(items[idx], 16, ry + 10);
+
+        const char* vptr = nullptr;
+        if (str_vals && str_vals[idx].length() > 0) vptr = str_vals[idx].c_str();
+        else if (cstr_vals && cstr_vals[idx] && cstr_vals[idx][0] != '\0') vptr = cstr_vals[idx];
+        if (vptr) {
+            drawIpsValueBadge(219, ry + 10, vptr, th, is_sel);
+        }
+    }
+
+    // Smooth Scrollbar Track
+    if (item_count > 4) {
+        const int track_x = 229;
+        const int track_y = 28;
+        const int track_h = 92;
+        s_ips_canvas.fillRoundRect(track_x, track_y, 5, track_h, 2, th.bg_alt);
+        int thumb_h = (track_h * 4) / item_count;
+        if (thumb_h < 16) thumb_h = 16;
+        int max_off = item_count - 4;
+        int thumb_y = track_y + ((offset * (track_h - thumb_h)) / (max_off > 0 ? max_off : 1));
+        s_ips_canvas.fillRoundRect(track_x, thumb_y, 5, thumb_h, 2, th.accent_primary);
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+
+static void drawIpsMainMenuCarousel(const char** items, int item_count, int selection, int& last_sel, uint32_t& anim_start_ms, int& anim_dir) {
+    if (item_count <= 0) return;
+    if (selection < 0 || selection >= item_count) selection = 0;
+
+    if (selection != last_sel) {
+        if (last_sel >= 0 && item_count > 1) {
+            if ((last_sel + 1) % item_count == selection) anim_dir = 1;
+            else if ((selection + 1) % item_count == last_sel) anim_dir = -1;
+            else anim_dir = (selection > last_sel) ? 1 : -1;
+            anim_start_ms = millis();
+        }
+        last_sel = selection;
+    }
+
+    int slide_px = 0;
+    if (anim_dir != 0) {
+        uint32_t elapsed = millis() - anim_start_ms;
+        if (elapsed < 160) {
+            float t = static_cast<float>(elapsed) / 160.0f;
+            float inv = 1.0f - t;
+            float ease = 1.0f - (inv * inv * inv);
+            slide_px = static_cast<int>(static_cast<float>(anim_dir) * 86.0f * (1.0f - ease));
+        } else {
+            anim_dir = 0;
+        }
+    }
+
+    const SettingsData& s = settingsManager.get();
+    const UiThemePalette& th = getUiTheme(s.ips_palette_idx);
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+
+    AppIconMeta active_meta = getAppIconMeta(selection);
+
+    // Top Launcher Header
+    s_ips_canvas.fillRect(0, 0, 240, 22, th.bg_alt);
+    s_ips_canvas.drawFastHLine(0, 22, 240, th.card_border);
+
+    s_ips_canvas.fillSmoothRoundRect(6, 3, 62, 16, 6, active_meta.accent);
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.bg);
+    s_ips_canvas.drawString(active_meta.category, 37, 11);
+
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextColor(th.text_primary);
+    s_ips_canvas.drawString(hhmm, 120, 11);
+
+    char idx_buf[16];
+    snprintf(idx_buf, sizeof(idx_buf), "%d/%d", selection + 1, item_count);
+    s_ips_canvas.fillSmoothRoundRect(186, 3, 48, 16, 6, th.card);
+    s_ips_canvas.setTextFont(0);
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextColor(th.accent_secondary);
+    s_ips_canvas.drawString(idx_buf, 210, 11);
+
+    // Draw Neighbor & Active App Cards (-2 .. +2 for smooth offscreen entry)
+    for (int d = -2; d <= 2; d++) {
+        if (d == 0) continue; // Draw center active card last so it sits on top
+        int cx = 120 + d * 88 + slide_px;
+        if (cx < -44 || cx > 284) continue;
+        int idx = ((selection + d) % item_count + item_count) % item_count;
+        AppIconMeta m = getAppIconMeta(idx);
+
+        const int cw = 64;
+        const int ch = 62;
+        const int cy = 65;
+        drawIpsBentoCard(cx - cw / 2, cy - ch / 2, cw, ch, 11, th.bg_alt, th.dim);
+        drawAppVectorIcon(s_ips_canvas, idx, cx, cy - 8, true, th);
+
+        char short_lbl[10];
+        snprintf(short_lbl, sizeof(short_lbl), "%.8s", items[idx]);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(m.accent);
+        s_ips_canvas.drawString(short_lbl, cx, cy + 19);
+    }
+
+    // Center Hero Card
+    {
+        int cx = 120 + slide_px;
+        const int cw = 96;
+        const int ch = 82;
+        const int cy = 66;
+        s_ips_canvas.fillSmoothRoundRect(cx - cw / 2 - 2, cy - ch / 2 - 2, cw + 4, ch + 4, 15, th.bg);
+        drawIpsBentoCard(cx - cw / 2, cy - ch / 2, cw, ch, 14, th.card, active_meta.accent);
+        s_ips_canvas.drawRoundRect(cx - cw / 2 + 1, cy - ch / 2 + 1, cw - 2, ch - 2, 13, active_meta.accent);
+
+        // Soft circular icon backdrop
+        s_ips_canvas.fillSmoothCircle(cx, cy - 11, 21, th.bg_alt);
+        drawAppVectorIcon(s_ips_canvas, selection, cx, cy - 11, false, th);
+
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(items[selection], cx, cy + 25);
+    }
+
+    // Bottom 18-dot pagination strip
+    const int dots_w = (item_count - 1) * 9 + 14;
+    int dx = (240 - dots_w) / 2;
+    for (int i = 0; i < item_count; i++) {
+        if (i == selection) {
+            s_ips_canvas.fillRoundRect(dx, 115, 14, 4, 2, active_meta.accent);
+            dx += 17;
+        } else {
+            s_ips_canvas.fillCircle(dx + 2, 117, 2, th.dim);
+            dx += 9;
+        }
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+#endif
+
 void DisplayManager::drawIpsToastOverlay() {
 #if QWATCH_M5STICKS3
     const char* msg = ui.getToastMessage();
@@ -702,6 +961,13 @@ void DisplayManager::drawStandardMenu(const char* title, const char** items, int
     }
 
     drawScrollBar(offset, item_count);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsStandardMenuImpl(title, items, item_count, selection, offset, values, nullptr);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawSettingsMenuWithValues(const char* title, const char** items, const String* values, int item_count, int selection, int offset) {
@@ -737,6 +1003,13 @@ void DisplayManager::drawStandardMenu(const char* title, const char** items, int
     }
 
     drawScrollBar(offset, item_count);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode() && ui.getState() != UIState::MAIN_MENU) {
+        drawIpsStandardMenuImpl(title, items, item_count, selection, offset, nullptr, values);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawSettingsMenuWithValues(const char* title, const char** items, const char* const* values, int item_count, int selection, int offset) {
@@ -753,6 +1026,31 @@ void DisplayManager::drawResetConfirm() {
     oled.setFont(u8g2_font_5x7_tr);
     oled.drawStr(6, 41, "[OK]     : CONFIRM RESET");
     oled.drawStr(6, 54, "[CANCEL] : ABORT");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("FACTORY RESET", "WARN", th, th.alert);
+        drawIpsBentoCard(10, 29, 220, 92, 12, th.card, th.alert);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("ERASE CONFIG & CAL?", 120, 50);
+
+        s_ips_canvas.fillSmoothRoundRect(20, 74, 92, 30, 8, th.alert);
+        s_ips_canvas.setTextColor(th.bg);
+        s_ips_canvas.drawString("OK: RESET", 66, 89);
+
+        s_ips_canvas.fillSmoothRoundRect(128, 74, 92, 30, 8, th.bg_alt);
+        s_ips_canvas.drawRoundRect(128, 74, 92, 30, 8, th.card_border);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("BACK: ABORT", 174, 89);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawTacticalOverlay() {
@@ -788,6 +1086,25 @@ void DisplayManager::drawPortalScreen() {
     oled.setFont(u8g2_font_6x10_tr);
     oled.drawStr(10, 30, "LINK: Q-Watch-Setup");
     oled.drawStr(10, 45, "ADDR: 192.168.4.1");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("WI-FI PORTAL", "AP", th, th.good);
+        drawIpsBentoCard(10, 30, 220, 90, 12, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("SSID: Q-Watch-Setup", 120, 56);
+        s_ips_canvas.fillSmoothRoundRect(34, 76, 172, 28, 8, th.bg_alt);
+        s_ips_canvas.setTextColor(th.good);
+        s_ips_canvas.drawString("http://192.168.4.1", 120, 90);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppHome() {
@@ -4134,6 +4451,150 @@ void DisplayManager::drawFileManager() {
         }
         oled.drawStr(34, 56, "[OK/CANCEL]");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        s_ips_canvas.setTextSize(1);
+
+        char fm_badge[16];
+        snprintf(fm_badge, sizeof(fm_badge), fileManager.isSdMounted() ? "SD+LFS" : "LFS");
+        drawIpsHeaderBar(path.c_str(), fm_badge, th, fileManager.isSdMounted() ? th.good : th.accent_secondary);
+
+        if (total_items == 0) {
+            drawIpsBentoCard(16, 40, 208, 52, 12, th.card, th.card_border);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("(Empty Directory)", 120, 66);
+        } else {
+            for (int row = 0; row < 4; row++) {
+                int idx = offset + row;
+                if (idx >= total_items) break;
+                int ry = 27 + row * 24;
+                bool is_sel = (idx == sel);
+
+                if (is_sel) {
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.card);
+                    s_ips_canvas.drawRoundRect(6, ry, 218, 21, 7, th.accent_primary);
+                } else {
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.bg_alt);
+                }
+
+                const char* tag = "FIL";
+                uint16_t tag_col = th.text_secondary;
+                String dname;
+                String size_str = "";
+
+                if (isRoot && idx == count) {
+                    tag = "INF";
+                    tag_col = th.accent_secondary;
+                    dname = "STORAGE INFO";
+                } else if (isRoot && idx == count + 1) {
+                    tag = "SD";
+                    tag_col = fileManager.isSdMounted() ? th.good : th.warn;
+                    dname = fileManager.isSdMounted() ? "UNMOUNT SD" : "MOUNT SD";
+                } else {
+                    dname = entries[idx].name;
+                    if (entries[idx].isDir) {
+                        tag = "DIR";
+                        tag_col = th.warn;
+                    } else {
+                        String lower = dname;
+                        lower.toLowerCase();
+                        if (lower.endsWith(".qapp")) { tag = "APP"; tag_col = th.accent_secondary; }
+                        else if (lower.endsWith(".anim") || lower.endsWith(".bmp")) { tag = "ANM"; tag_col = th.accent_cute; }
+                        else if (lower.endsWith(".ir")) { tag = "IR"; tag_col = th.alert; }
+                        else { tag = "DAT"; tag_col = th.good; }
+                        char sbuf[16];
+                        if (entries[idx].size >= 1024) snprintf(sbuf, sizeof(sbuf), "%uK", (unsigned)(entries[idx].size / 1024));
+                        else snprintf(sbuf, sizeof(sbuf), "%uB", (unsigned)entries[idx].size);
+                        size_str = sbuf;
+                    }
+                }
+
+                s_ips_canvas.fillSmoothRoundRect(10, ry + 3, 28, 15, 4, tag_col);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.bg);
+                s_ips_canvas.drawString(tag, 24, ry + 10);
+
+                if (dname.length() > 16) dname = dname.substring(0, 15) + "..";
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(is_sel ? th.text_primary : th.text_secondary);
+                s_ips_canvas.drawString(dname.c_str(), 44, ry + 10);
+
+                if (size_str.length() > 0) {
+                    s_ips_canvas.setFont(&fonts::Font0);
+                    s_ips_canvas.setTextDatum(MR_DATUM);
+                    s_ips_canvas.setTextColor(th.accent_secondary);
+                    s_ips_canvas.drawString(size_str.c_str(), 218, ry + 10);
+                }
+            }
+        }
+
+        if (ui.isFmContextMenu()) {
+            drawIpsBentoCard(26, 16, 188, 106, 10, th.bg, th.accent_primary);
+            int c_sel = ui.getFmContextSelection();
+            bool hasCut = (ui.getFmMoveSource().length() > 0);
+            const char* c_items[5] = {"OPEN", "RENAME", hasCut ? "PASTE HERE" : "MOVE", "DELETE", "PROPERTIES"};
+            for (int i = 0; i < 5; i++) {
+                int cy = 22 + i * 19;
+                if (i == c_sel) {
+                    s_ips_canvas.fillSmoothRoundRect(34, cy, 172, 16, 5, th.accent_primary);
+                    s_ips_canvas.setTextColor(th.bg);
+                } else {
+                    s_ips_canvas.setTextColor(th.text_primary);
+                }
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.drawString(c_items[i], 120, cy + 8);
+            }
+        } else if (ui.isFmDeleteConfirm()) {
+            drawIpsBentoCard(20, 32, 200, 72, 12, th.bg, th.alert);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("DELETE ITEM?", 120, 52);
+            s_ips_canvas.fillSmoothRoundRect(34, 70, 76, 22, 6, th.alert);
+            s_ips_canvas.setTextColor(th.bg);
+            s_ips_canvas.drawString("OK: YES", 72, 81);
+            s_ips_canvas.fillSmoothRoundRect(130, 70, 76, 22, 6, th.card);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("BACK: NO", 168, 81);
+        } else if (ui.isFmProperties()) {
+            drawIpsBentoCard(20, 22, 200, 92, 12, th.bg, th.accent_secondary);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString("PROPERTIES", 120, 34);
+            int cur_sel = ui.getFmSelection();
+            if (cur_sel < ui.getFmEntryCount()) {
+                const struct FileInfo* f_entries = ui.getFmEntries();
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(th.text_primary);
+                char pBuf[36];
+                snprintf(pBuf, sizeof(pBuf), "NAME: %.20s", f_entries[cur_sel].name.c_str());
+                s_ips_canvas.drawString(pBuf, 32, 54);
+                snprintf(pBuf, sizeof(pBuf), "TYPE: %s", f_entries[cur_sel].isDir ? "DIRECTORY" : "FILE");
+                s_ips_canvas.drawString(pBuf, 32, 68);
+                if (f_entries[cur_sel].isDir) snprintf(pBuf, sizeof(pBuf), "SIZE: -");
+                else snprintf(pBuf, sizeof(pBuf), "SIZE: %u B", (unsigned int)f_entries[cur_sel].size);
+                s_ips_canvas.drawString(pBuf, 32, 82);
+            }
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.accent_primary);
+            s_ips_canvas.drawString("[OK / BACK]", 120, 100);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppApps() {
@@ -4178,6 +4639,59 @@ void DisplayManager::drawAppApps() {
     }
 
     drawScrollBar(offset, count);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char badge[12];
+        snprintf(badge, sizeof(badge), "%d APPS", count);
+        drawIpsHeaderBar("Q-APP STORE", badge, th, th.accent_secondary);
+
+        if (count == 0) {
+            drawIpsBentoCard(14, 36, 212, 64, 12, th.card, th.card_border);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("NO APPS INSTALLED", 120, 58);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("Drop .qapp files in /apps/", 120, 78);
+        } else {
+            for (int row = 0; row < 4; row++) {
+                int idx = offset + row;
+                if (idx >= count) break;
+                int ry = 27 + row * 24;
+                bool is_sel = (idx == sel);
+                if (is_sel) {
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.card);
+                    s_ips_canvas.drawRoundRect(6, ry, 218, 21, 7, th.accent_primary);
+                } else {
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.bg_alt);
+                }
+
+                s_ips_canvas.fillSmoothRoundRect(10, ry + 3, 28, 15, 4, is_sel ? th.accent_primary : th.accent_secondary);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.bg);
+                s_ips_canvas.drawString("ELF", 24, ry + 10);
+
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(is_sel ? th.text_primary : th.text_secondary);
+                s_ips_canvas.drawString(ui.getAppName(idx), 44, ry + 10);
+
+                const UICore::AppEntry* app_i = ui.getAppEntry(idx);
+                if (app_i && app_i->valid) {
+                    drawIpsValueBadge(219, ry + 10, app_i->version, th, is_sel);
+                }
+            }
+        }
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppAnimList() {
@@ -4226,6 +4740,60 @@ void DisplayManager::drawAppAnimList() {
     }
 
     drawScrollBar(offset, count);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char badge[12];
+        snprintf(badge, sizeof(badge), "%d FILES", count);
+        drawIpsHeaderBar("ANIM / PHOTOS", badge, th, th.accent_cute);
+
+        if (count == 0) {
+            drawIpsBentoCard(14, 36, 212, 64, 12, th.card, th.card_border);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("NO MEDIA FOUND", 120, 58);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("Drop .anim / .bmp to /anim", 120, 78);
+        } else {
+            for (int row = 0; row < 4; row++) {
+                int idx = offset + row;
+                if (idx >= count) break;
+                int ry = 27 + row * 24;
+                bool is_sel = (idx == sel);
+                if (is_sel) {
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.card);
+                    s_ips_canvas.drawRoundRect(6, ry, 218, 21, 7, th.accent_cute);
+                } else {
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, th.bg_alt);
+                }
+
+                bool isBmp = ui.isAnimBmp(idx);
+                s_ips_canvas.fillSmoothRoundRect(10, ry + 3, 28, 15, 4, isBmp ? th.warn : th.accent_cute);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.bg);
+                s_ips_canvas.drawString(isBmp ? "BMP" : "ANM", 24, ry + 10);
+
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(is_sel ? th.text_primary : th.text_secondary);
+                s_ips_canvas.drawString(ui.getAnimName(idx), 44, ry + 10);
+
+                char tbuf[16];
+                if (isBmp) snprintf(tbuf, sizeof(tbuf), "IMG");
+                else snprintf(tbuf, sizeof(tbuf), "%uF", (unsigned int)ui.getAnimFrameCount(idx));
+                drawIpsValueBadge(219, ry + 10, tbuf, th, is_sel);
+            }
+        }
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppAnimPlayer() {
@@ -4314,10 +4882,68 @@ void DisplayManager::drawStorageInfo() {
         snprintf(buf, sizeof(buf), "Free:  %u B", (unsigned)free);
         oled.drawStr(0, 61, buf);
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("STORAGE INFO", fileManager.isSdMounted() ? "SD ON" : "LFS", th, th.good);
+
+        int lfs_pct = (total > 0) ? static_cast<int>((used * 100ULL) / total) : 0;
+        drawIpsBentoCard(8, 28, 224, 44, 10, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("LITTLEFS", 16, 42);
+        snprintf(buf, sizeof(buf), "%u / %u KB", (unsigned)(used / 1024), (unsigned)(total / 1024));
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(buf, 224, 42);
+        s_ips_canvas.fillRoundRect(16, 56, 208, 7, 3, th.dim);
+        int lw = (lfs_pct * 208) / 100;
+        if (lw > 0) s_ips_canvas.fillRoundRect(16, 56, lw, 7, 3, (lfs_pct > 85) ? th.alert : th.accent_secondary);
+
+        drawIpsBentoCard(8, 78, 224, 44, 10, th.card, fileManager.isSdMounted() ? th.good : th.dim);
+        if (fileManager.isSdMounted()) {
+            size_t sd_tot_mb = fileManager.sdTotalSpace() / (1024 * 1024);
+            size_t sd_free_mb = fileManager.sdFreeSpace() / (1024 * 1024);
+            size_t sd_used_mb = (sd_tot_mb >= sd_free_mb) ? (sd_tot_mb - sd_free_mb) : 0;
+            int sd_pct = (sd_tot_mb > 0) ? static_cast<int>((sd_used_mb * 100ULL) / sd_tot_mb) : 0;
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.good);
+            s_ips_canvas.drawString("HAT2 MICROSD", 16, 92);
+            snprintf(buf, sizeof(buf), "%u / %u MB", (unsigned)sd_used_mb, (unsigned)sd_tot_mb);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(MR_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString(buf, 224, 92);
+            s_ips_canvas.fillRoundRect(16, 106, 208, 7, 3, th.dim);
+            int sw = (sd_pct * 208) / 100;
+            if (sw > 0) s_ips_canvas.fillRoundRect(16, 106, sw, 7, 3, th.good);
+        } else {
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("MICROSD NOT MOUNTED", 120, 100);
+        }
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawMenu(const char* title, const char** items, int item_count) {
     drawStandardMenu(title, items, item_count, ui.getMenuSelection(), ui.getMenuScrollOffset());
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode() && ui.getState() == UIState::MAIN_MENU) {
+        drawIpsMainMenuCarousel(items, item_count, ui.getMenuSelection(), carousel_last_sel, carousel_anim_start_ms, carousel_anim_dir);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawValueEdit(const char* title) {
@@ -4334,6 +4960,30 @@ void DisplayManager::drawValueEdit(const char* title) {
             oled.drawBox(12 + (i*10), 36, 8, 6);
         }
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char vbadge[12];
+        snprintf(vbadge, sizeof(vbadge), "%d%%", val * 10);
+        drawIpsHeaderBar(title, vbadge, th, th.accent_primary);
+        drawIpsBentoCard(12, 34, 216, 78, 12, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("ADJUST PARAMETER", 120, 52);
+
+        for (int i = 0; i < 10; i++) {
+            int bx = 24 + i * 19;
+            uint16_t col = (i < val) ? th.accent_primary : th.dim;
+            s_ips_canvas.fillSmoothRoundRect(bx, 68, 15, 24, 4, col);
+        }
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompassCalMenu() {
