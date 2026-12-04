@@ -99,6 +99,7 @@ SoundManager::SoundManager() :
     current_note_index(0),
     note_start_time(0),
     active_duty_pct(0),
+    drum_kit_idx(0),
     is_playing(false),
     is_tone_active(false),
     ir_rx_muted(false)
@@ -200,6 +201,12 @@ void SoundManager::stop() {
 #if QWATCH_M5STICKS3
     if (M5.Speaker.isEnabled()) {
         M5.Speaker.stop(0);
+        M5.Speaker.stop(2);
+        M5.Speaker.stop(3);
+        M5.Speaker.stop(4);
+        M5.Speaker.stop(5);
+        M5.Speaker.stop(6);
+        M5.Speaker.stop(7);
     }
 #else
     ledcWrite(BUZZER_LEDC_CHANNEL, 0);
@@ -209,24 +216,175 @@ void SoundManager::stop() {
     active_duty_pct = 0;
 }
 
+static const char* const DRUM_KIT_NAMES[SoundManager::DRUM_KIT_COUNT] = {
+    "808", "ACOU", "CHIP", "EDM"
+};
+static const char* const DRUM_SHORT_NAMES[SoundManager::DRUM_COUNT] = {
+    "KD", "SD", "CP", "TM", "CH", "OH", "CR", "SY"
+};
+
 #if QWATCH_M5STICKS3
 static constexpr uint32_t SPK_PCM_RATE = 16000;
 static constexpr size_t SPK_PCM_MAX_SAMPLES = 8000; // 500 ms at 16 kHz
 static uint8_t s_spk_pcm_buf[SPK_PCM_MAX_SAMPLES];
-static int8_t s_sine_lut[256];
+static int8_t s_wave_luts[3][256]; // 0: MODERN, 1: TACTICAL, 2: RETRO
 static bool s_lut_ready = false;
+
+static constexpr size_t KICK_PCM_SAMPLES  = 1600; // 100 ms @ 16 kHz
+static constexpr size_t SNARE_PCM_SAMPLES = 1440; // 90 ms @ 16 kHz
+static constexpr size_t CLAP_PCM_SAMPLES  = 1760; // 110 ms @ 16 kHz
+static constexpr size_t TOM_PCM_SAMPLES   = 1760; // 110 ms @ 16 kHz
+static constexpr size_t CH_PCM_SAMPLES    = 720;  // 45 ms @ 16 kHz
+static constexpr size_t OH_PCM_SAMPLES    = 3040; // 190 ms @ 16 kHz
+static constexpr size_t CRASH_PCM_SAMPLES = 4800; // 300 ms @ 16 kHz
+static constexpr size_t PLUCK_PCM_SAMPLES = 1760; // 110 ms @ 16 kHz
+
+static uint8_t s_kick_pcm[KICK_PCM_SAMPLES];
+static uint8_t s_snare_pcm[SNARE_PCM_SAMPLES];
+static uint8_t s_clap_pcm[CLAP_PCM_SAMPLES];
+static uint8_t s_tom_pcm[TOM_PCM_SAMPLES];
+static uint8_t s_ch_pcm[CH_PCM_SAMPLES];
+static uint8_t s_oh_pcm[OH_PCM_SAMPLES];
+static uint8_t s_crash_pcm[CRASH_PCM_SAMPLES];
+static uint8_t s_pluck_pcm[PLUCK_PCM_SAMPLES];
+static uint8_t s_drums_built_kit = 0xFF;
+
+static uint8_t clamp_u8_pcm(int v) {
+    if (v < 2) return 2;
+    if (v > 253) return 253;
+    return static_cast<uint8_t>(v);
+}
 
 static void ensure_sine_lut() {
     if (s_lut_ready) return;
     for (int i = 0; i < 256; i++) {
         float rad = (2.0f * 3.14159265f * (float)i) / 256.0f;
-        float wave = 0.72f * sinf(rad) + 0.20f * sinf(2.0f * rad) + 0.08f * sinf(3.0f * rad);
-        int v = (int)lroundf(wave * 110.0f);
-        if (v > 115) v = 115;
-        if (v < -115) v = -115;
-        s_sine_lut[i] = (int8_t)v;
+        // 0: MODERN — warm Rhodes/bell harmonic blend
+        float w_mod = 0.72f * sinf(rad) + 0.20f * sinf(2.0f * rad) + 0.08f * sinf(3.0f * rad);
+        // 1: TACTICAL — crisp telemetry chime with clean odd harmonic sheen
+        float w_tac = 0.76f * sinf(rad) + 0.16f * sinf(3.0f * rad) + 0.08f * sinf(4.0f * rad);
+        // 2: RETRO — smooth band-limited 25% pulse-chiptune blend
+        float w_ret = 0.62f * sinf(rad) + 0.26f * sinf(2.0f * rad) + 0.14f * sinf(3.0f * rad) + 0.06f * sinf(5.0f * rad);
+
+        auto clamp_lut = [](float w) -> int8_t {
+            int v = (int)lroundf(w * 110.0f);
+            if (v > 115) v = 115;
+            if (v < -115) v = -115;
+            return (int8_t)v;
+        };
+        s_wave_luts[0][i] = clamp_lut(w_mod);
+        s_wave_luts[1][i] = clamp_lut(w_tac);
+        s_wave_luts[2][i] = clamp_lut(w_ret);
     }
     s_lut_ready = true;
+}
+
+static void ensure_drum_samples(uint8_t kit) {
+    kit %= SoundManager::DRUM_KIT_COUNT;
+    if (s_drums_built_kit == kit) return;
+
+    const float two_pi = 2.0f * 3.14159265f;
+
+    // 1. Kick (0:808 deep, 1:Acoustic punch, 2:Chiptune sweep, 3:EDM club)
+    float k_start = (kit == 0) ? 158.0f : ((kit == 1) ? 130.0f : ((kit == 2) ? 195.0f : 175.0f));
+    float k_end   = (kit == 0) ? 44.0f  : ((kit == 1) ? 54.0f  : ((kit == 2) ? 58.0f  : 48.0f));
+    float k_decay = (kit == 0) ? 24.0f  : ((kit == 1) ? 32.0f  : ((kit == 2) ? 35.0f  : 27.0f));
+    float phase = 0.0f;
+    for (size_t i = 0; i < KICK_PCM_SAMPLES; i++) {
+        float t = (float)i / (float)SPK_PCM_RATE;
+        float freq = k_end + (k_start - k_end) * expf(-t * 48.0f);
+        phase += (two_pi * freq) / (float)SPK_PCM_RATE;
+        float env = expf(-t * k_decay);
+        if (i < 24) env *= (float)i / 24.0f;
+        float body = 0.85f * sinf(phase) + 0.20f * sinf(phase * 2.0f);
+        if (kit == 2) body = (sinf(phase) >= 0.0f) ? 0.82f : -0.82f; // Chiptune pulse kick
+        s_kick_pcm[i] = clamp_u8_pcm(128 + (int)lroundf(body * env * 116.0f));
+    }
+
+    // 2. Snare (body + LFSR wire noise)
+    uint16_t lfsr = 0xACE1u;
+    float s_phase = 0.0f;
+    float s_freq = (kit == 1) ? 205.0f : ((kit == 3) ? 220.0f : 185.0f);
+    for (size_t i = 0; i < SNARE_PCM_SAMPLES; i++) {
+        float t = (float)i / (float)SPK_PCM_RATE;
+        s_phase += (two_pi * s_freq) / (float)SPK_PCM_RATE;
+        lfsr = (lfsr >> 1) ^ (-(lfsr & 1) & 0xB400u);
+        float noise = ((float)((int)(lfsr & 0xFF) - 128)) / 128.0f;
+        float body = (kit == 2) ? 0.0f : (sinf(s_phase) * expf(-t * 42.0f));
+        float snap = noise * expf(-t * ((kit == 2) ? 45.0f : 32.0f));
+        float mix = 0.45f * body + 0.68f * snap;
+        if (i < 16) mix *= (float)i / 16.0f;
+        s_snare_pcm[i] = clamp_u8_pcm(128 + (int)lroundf(mix * 114.0f));
+    }
+
+    // 3. Hand Clap (3 rapid micro-burst transients + reverb noise tail)
+    uint16_t c_lfsr = 0xD41Fu;
+    float c_lp = 0.0f;
+    for (size_t i = 0; i < CLAP_PCM_SAMPLES; i++) {
+        float t = (float)i / (float)SPK_PCM_RATE;
+        c_lfsr = (c_lfsr >> 1) ^ (-(c_lfsr & 1) & 0xB400u);
+        float n = ((float)((int)(c_lfsr & 0xFF) - 128)) / 128.0f;
+        c_lp = c_lp * 0.45f + n * 0.55f;
+        float burst = 0.0f;
+        if (t < 0.010f) burst = 1.0f;
+        else if (t >= 0.011f && t < 0.021f) burst = 0.90f;
+        else if (t >= 0.022f && t < 0.032f) burst = 0.85f;
+        else burst = expf(-(t - 0.030f) * 34.0f);
+        s_clap_pcm[i] = clamp_u8_pcm(128 + (int)lroundf(c_lp * burst * 114.0f));
+    }
+
+    // 4. Rack / Floor Tom (resonant pitch sweep)
+    float tom_start = (kit == 0) ? 215.0f : ((kit == 1) ? 180.0f : 260.0f);
+    float tom_end   = (kit == 0) ? 92.0f  : ((kit == 1) ? 84.0f  : 110.0f);
+    float t_phase = 0.0f;
+    for (size_t i = 0; i < TOM_PCM_SAMPLES; i++) {
+        float t = (float)i / (float)SPK_PCM_RATE;
+        float tf = tom_end + (tom_start - tom_end) * expf(-t * 28.0f);
+        t_phase += (two_pi * tf) / (float)SPK_PCM_RATE;
+        float env = expf(-t * 20.0f);
+        if (i < 20) env *= (float)i / 20.0f;
+        float w = 0.85f * sinf(t_phase) + 0.15f * sinf(t_phase * 2.0f);
+        s_tom_pcm[i] = clamp_u8_pcm(128 + (int)lroundf(w * env * 112.0f));
+    }
+
+    // 5. Metallic Cymbal & Hat Cluster Helper (kit-tuned inharmonic partials + HP noise)
+    const float metal_scale = (kit == 1) ? 1.15f : ((kit == 3) ? 1.08f : 1.0f);
+    const float chip_metal = (kit == 2) ? 0.0f : 1.0f;
+    auto synth_cymbal = [&](uint8_t* dst, size_t n_samples, float decay_rate, float noise_mix, float metal_mix) {
+        static const float kMetalFreqs[6] = {205.3f, 304.4f, 369.6f, 522.7f, 800.0f, 1186.0f};
+        float mp[6] = {0};
+        uint16_t h_lfsr = 0xBEEFu;
+        float prev_n = 0.0f;
+        for (size_t i = 0; i < n_samples; i++) {
+            float t = (float)i / (float)SPK_PCM_RATE;
+            h_lfsr = (h_lfsr >> 1) ^ (-(h_lfsr & 1) & 0xB400u);
+            float n = ((float)((int)(h_lfsr & 0xFF) - 128)) / 128.0f;
+            float hp = (n - prev_n) * 0.55f;
+            prev_n = n;
+
+            float msum = 0.0f;
+            if (chip_metal > 0.0f) {
+                for (int k = 0; k < 6; k++) {
+                    mp[k] += (two_pi * kMetalFreqs[k] * metal_scale) / (float)SPK_PCM_RATE;
+                    if (mp[k] > two_pi) mp[k] -= two_pi;
+                    msum += (mp[k] < 3.14159f) ? 1.0f : -1.0f;
+                }
+                msum /= 6.0f;
+            }
+
+            float env = expf(-t * decay_rate);
+            if (i < 16) env *= (float)i / 16.0f;
+            float eff_noise = (chip_metal == 0.0f) ? 0.95f : noise_mix;
+            float sig = eff_noise * hp + (metal_mix * chip_metal) * msum;
+            dst[i] = clamp_u8_pcm(128 + (int)lroundf(sig * env * 108.0f));
+        }
+    };
+
+    synth_cymbal(s_ch_pcm, CH_PCM_SAMPLES, 82.0f, 0.65f, 0.35f);     // Closed Hi-Hat (45ms)
+    synth_cymbal(s_oh_pcm, OH_PCM_SAMPLES, 17.5f, 0.52f, 0.48f);     // Open Hi-Hat (190ms)
+    synth_cymbal(s_crash_pcm, CRASH_PCM_SAMPLES, 11.0f, 0.68f, 0.38f); // Crash Cymbal (300ms)
+
+    s_drums_built_kit = kit;
 }
 #endif
 
@@ -247,6 +405,11 @@ void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t durati
     }
 
     ensure_sine_lut();
+    int lut_sel = 0;
+    SoundStyle st = getStyle();
+    if (st == SoundStyle::TACTICAL) lut_sel = 1;
+    else if (st == SoundStyle::RETRO) lut_sel = 2;
+
     size_t count = ((size_t)duration_ms * SPK_PCM_RATE) / 1000;
     if (count < 64) count = 64;
     if (count > SPK_PCM_MAX_SAMPLES) count = SPK_PCM_MAX_SAMPLES;
@@ -264,7 +427,7 @@ void SoundManager::applyPwmTone(uint16_t freq, uint8_t duty_pct, uint32_t durati
 
     for (size_t i = 0; i < count; i++) {
         uint8_t lut_idx = (uint8_t)(phase >> 24);
-        int32_t sample = s_sine_lut[lut_idx];
+        int32_t sample = s_wave_luts[lut_sel][lut_idx];
 
         // Exponential decay down to ~35% sustain across note duration for warm bell character
         uint32_t decay_q8 = 256 - (uint32_t)((i * 155) / count);
@@ -389,29 +552,114 @@ const char* SoundManager::getTuneName(uint8_t idx) const {
     return "UNKNOWN";
 }
 
-void SoundManager::playKick() {
-    if (!isMasterSwitchOn() || getVolumePct() == 0) return;
-    static const SoundNote seq_kick[] = { {160, 15}, {110, 15}, {60, 20} };
-    playSequence(seq_kick, 3);
+void SoundManager::setDrumKit(uint8_t kit_idx) {
+    drum_kit_idx = kit_idx % DRUM_KIT_COUNT;
+#if QWATCH_M5STICKS3
+    s_drums_built_kit = 0xFF;
+#endif
 }
 
-void SoundManager::playSnare() {
-    if (!isMasterSwitchOn() || getVolumePct() == 0) return;
-    static const SoundNote seq_snare[] = { {1800, 12}, {900, 12}, {450, 15} };
-    playSequence(seq_snare, 3);
+const char* SoundManager::getDrumKitName(uint8_t kit_idx) const {
+    return DRUM_KIT_NAMES[kit_idx % DRUM_KIT_COUNT];
 }
 
-void SoundManager::playHiHat() {
-    if (!isMasterSwitchOn() || getVolumePct() == 0) return;
-    static const SoundNote seq_hat[] = { {6200, 8} };
-    playSequence(seq_hat, 1);
+const char* SoundManager::getDrumShortName(uint8_t drum_id) const {
+    return DRUM_SHORT_NAMES[drum_id % DRUM_COUNT];
 }
 
-void SoundManager::playSynthNote(uint8_t note_idx) {
-    if (!isMasterSwitchOn() || getVolumePct() == 0) return;
-    static const uint16_t SYNTH_PENTATONIC[8] = { 523, 587, 659, 784, 880, 1046, 1174, 1318 };
-    playTone(SYNTH_PENTATONIC[note_idx % 8], 60);
+void SoundManager::playDrum(uint8_t drum_id, uint8_t step_variant) {
+    if (ir_rx_muted || !isMasterSwitchOn() || getVolumePct() == 0) return;
+    drum_id %= DRUM_COUNT;
+#if QWATCH_M5STICKS3
+    if (!M5.Speaker.isEnabled()) return;
+    ensure_drum_samples(drum_kit_idx);
+    M5.Speaker.setVolume(static_cast<uint8_t>((getVolumePct() * 255) / 100));
+
+    switch (drum_id) {
+        case DRUM_KICK:
+            M5.Speaker.playRaw(s_kick_pcm, KICK_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 2, true);
+            break;
+        case DRUM_SNARE:
+            M5.Speaker.playRaw(s_snare_pcm, SNARE_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 3, true);
+            break;
+        case DRUM_CLAP:
+            M5.Speaker.playRaw(s_clap_pcm, CLAP_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 4, true);
+            break;
+        case DRUM_TOM: {
+            // Subtle step pitch shift for rack/mid/floor tom fills
+            static const uint32_t TOM_RATES[4] = { 18500, 16000, 14000, 12200 };
+            M5.Speaker.playRaw(s_tom_pcm, TOM_PCM_SAMPLES, TOM_RATES[step_variant % 4], false, 1, 5, true);
+            break;
+        }
+        case DRUM_CH:
+            M5.Speaker.playRaw(s_ch_pcm, CH_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 6, true);
+            break;
+        case DRUM_OH:
+            // Plays on ch 6 so Open Hi-Hat naturally chokes Closed Hi-Hat
+            M5.Speaker.playRaw(s_oh_pcm, OH_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 6, true);
+            break;
+        case DRUM_CRASH:
+            M5.Speaker.playRaw(s_crash_pcm, CRASH_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 7, true);
+            break;
+        case DRUM_PERC:
+        default: {
+            ensure_sine_lut();
+            if (drum_kit_idx == 0) {
+                // Iconic 808 Metallic Cowbell (540 Hz + 800 Hz)
+                uint32_t p1 = 0, p2 = 0;
+                uint32_t i1 = (uint32_t)(((uint64_t)540 << 32) / SPK_PCM_RATE);
+                uint32_t i2 = (uint32_t)(((uint64_t)800 << 32) / SPK_PCM_RATE);
+                for (size_t i = 0; i < PLUCK_PCM_SAMPLES; i++) {
+                    float t = (float)i / (float)SPK_PCM_RATE;
+                    float env = expf(-t * 28.0f);
+                    if (i < 16) env *= (float)i / 16.0f;
+                    int32_t m = ((int32_t)s_wave_luts[2][(uint8_t)(p1 >> 24)] +
+                                 (int32_t)s_wave_luts[2][(uint8_t)(p2 >> 24)]) >> 1;
+                    s_pluck_pcm[i] = clamp_u8_pcm(128 + (int)lroundf((float)m * env * 0.90f));
+                    p1 += i1;
+                    p2 += i2;
+                }
+            } else {
+                static const uint16_t SYNTH_PENTATONIC[8] = { 523, 587, 659, 784, 880, 1046, 1174, 1318 };
+                uint16_t freq = SYNTH_PENTATONIC[step_variant % 8];
+                uint32_t phase = 0;
+                uint32_t phase_inc = (uint32_t)(((uint64_t)freq << 32) / SPK_PCM_RATE);
+                int lut = (drum_kit_idx == 2) ? 2 : 0;
+                for (size_t i = 0; i < PLUCK_PCM_SAMPLES; i++) {
+                    int32_t s = s_wave_luts[lut][(uint8_t)(phase >> 24)];
+                    float t = (float)i / (float)SPK_PCM_RATE;
+                    float env = expf(-t * 22.0f);
+                    if (i < 24) env *= (float)i / 24.0f;
+                    s_pluck_pcm[i] = clamp_u8_pcm(128 + (int)lroundf((float)s * env * 0.90f));
+                    phase += phase_inc;
+                }
+            }
+            M5.Speaker.playRaw(s_pluck_pcm, PLUCK_PCM_SAMPLES, SPK_PCM_RATE, false, 1, 0, true);
+            break;
+        }
+    }
+#else
+    switch (drum_id) {
+        case DRUM_KICK: { static const SoundNote s[] = {{160, 15}, {110, 15}, {60, 20}}; playSequence(s, 3); break; }
+        case DRUM_SNARE: { static const SoundNote s[] = {{1800, 12}, {900, 12}, {450, 15}}; playSequence(s, 3); break; }
+        case DRUM_CLAP: { static const SoundNote s[] = {{1400, 10}, {0, 8}, {1600, 14}}; playSequence(s, 3); break; }
+        case DRUM_TOM: { static const SoundNote s[] = {{220, 18}, {140, 22}}; playSequence(s, 2); break; }
+        case DRUM_CH: { static const SoundNote s[] = {{6200, 8}}; playSequence(s, 1); break; }
+        case DRUM_OH: { static const SoundNote s[] = {{5200, 32}}; playSequence(s, 1); break; }
+        case DRUM_CRASH: { static const SoundNote s[] = {{4200, 45}, {3600, 40}}; playSequence(s, 2); break; }
+        default: {
+            static const uint16_t SYNTH_PENTATONIC[8] = { 523, 587, 659, 784, 880, 1046, 1174, 1318 };
+            playTone(SYNTH_PENTATONIC[step_variant % 8], 60);
+            break;
+        }
+    }
+#endif
 }
+
+void SoundManager::playKick() { playDrum(DRUM_KICK); }
+void SoundManager::playSnare() { playDrum(DRUM_SNARE); }
+void SoundManager::playHiHat() { playDrum(DRUM_CH); }
+void SoundManager::playSynthNote(uint8_t note_idx) { playDrum(DRUM_PERC, note_idx); }
 
 void SoundManager::playNavMove() {
     if (!isButtonSoundsEnabled()) return;

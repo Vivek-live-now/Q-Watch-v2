@@ -420,9 +420,16 @@ void PolySynth::streamI2sAudio() {
     M5.Speaker.setVolume(spk_vol);
 
     // Keep up to 2 buffers queued (playing + 1 next) across our 4-slot DMA ring to prevent buffer overwrite glitches
+    static int16_t s_lpf_prev = 128;
     while (M5.Speaker.isPlaying(POLY_SPK_CHANNEL) <= 1) {
         uint8_t* slot = pcm_ring[pcm_ring_idx];
         renderI2sMixedChunk(slot, PCM_FRAME_SIZE);
+        // Gentle 1-pole IIR anti-aliasing smoothing for warm ES8311 speaker playback
+        for (size_t i = 0; i < PCM_FRAME_SIZE; i++) {
+            int16_t s = static_cast<int16_t>(slot[i]);
+            s_lpf_prev = static_cast<int16_t>((s_lpf_prev * 2 + s * 6) >> 3);
+            slot[i] = static_cast<uint8_t>(s_lpf_prev);
+        }
         if (!M5.Speaker.playRaw(slot, PCM_FRAME_SIZE, SAMPLE_RATE, false, 1, POLY_SPK_CHANNEL, false)) {
             break;
         }

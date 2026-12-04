@@ -26,8 +26,13 @@ void UICore::handleSoundInput() {
         if (millis() - last_metronome_tick >= interval) {
             last_metronome_tick = millis();
             metronome_beat = (metronome_beat % 4) + 1;
+#if QWATCH_M5STICKS3
+            uint16_t pitch = (metronome_beat == 1) ? 1320 : 880;
+            soundManager.playTone(pitch, 32);
+#else
             uint16_t pitch = (metronome_beat == 1) ? 3200 : 2200;
             soundManager.playTone(pitch, 25);
+#endif
             needs_redraw = true;
         }
     }
@@ -650,13 +655,10 @@ void UICore::handlePolySynthInput() {
 }
 
 void UICore::toggleBeatPad(uint8_t track, uint8_t step) {
-    if (track < 4 && step < 16) {
+    if (track < BEAT_TRACK_COUNT && step < 16) {
         beat_pattern[track] ^= (1 << step);
         if (beat_pattern[track] & (1 << step)) {
-            if (track == 0) soundManager.playKick();
-            else if (track == 1) soundManager.playSnare();
-            else if (track == 2) soundManager.playHiHat();
-            else if (track == 3) soundManager.playSynthNote(step % 8);
+            soundManager.playDrum(track, step);
         }
         needs_redraw = true;
     }
@@ -666,6 +668,9 @@ void UICore::startBeat() {
     beat_playing = true;
     beat_current_step = 0;
     beat_last_step_time = millis();
+    for (uint8_t t = 0; t < BEAT_TRACK_COUNT; t++) {
+        if (isPadActive(t, 0)) soundManager.playDrum(t, 0);
+    }
     needs_redraw = true;
 }
 
@@ -676,43 +681,66 @@ void UICore::stopBeat() {
 }
 
 void UICore::clearBeat() {
-    for (int i = 0; i < 4; i++) beat_pattern[i] = 0;
-    showToast("[BEAT CLEARED (o_o)]", 1000);
+    for (uint8_t i = 0; i < BEAT_TRACK_COUNT; i++) beat_pattern[i] = 0;
+    showToast("[BEAT CLEARED]", 1000);
     needs_redraw = true;
 }
 
 void UICore::loadBeatPreset(uint8_t preset) {
     beat_preset_idx = preset % 4;
+    for (uint8_t i = 0; i < BEAT_TRACK_COUNT; i++) beat_pattern[i] = 0;
     switch (beat_preset_idx) {
         case 0:
-            beat_pattern[0] = 0x1111; // Kick: 0, 4, 8, 12
-            beat_pattern[1] = 0x1010; // Snare: 4, 12
-            beat_pattern[2] = 0x5555; // Hi-Hat: 8ths
-            beat_pattern[3] = 0x0820; // Synth blip
-            showToast("[PRESET: POP GROOVE]", 1000);
+            soundManager.setDrumKit(1); // ACOU
+            beat_pattern[0] = 0x1111; // KD: 4-on-floor
+            beat_pattern[1] = 0x1010; // SD: 4, 12
+            beat_pattern[2] = 0x1000; // CP: 12
+            beat_pattern[3] = 0xC000; // TM: fill 14, 15
+            beat_pattern[4] = 0x5555; // CH: 8ths
+            beat_pattern[5] = 0x0404; // OH: 2, 10
+            beat_pattern[6] = 0x0001; // CR: Crash 0
+            beat_pattern[7] = 0x0820; // SY
+            beat_bpm = 120;
+            showToast("[POP GROOVE // ACOU]", 1000);
             break;
         case 1:
-            beat_pattern[0] = 0x9090;
-            beat_pattern[1] = 0x0404;
-            beat_pattern[2] = 0xFFFF;
-            beat_pattern[3] = 0x6248;
-            showToast("[PRESET: CHIPTUNE]", 1000);
+            soundManager.setDrumKit(0); // 808
+            beat_pattern[0] = 0x4209; // 808 Kick syncopated
+            beat_pattern[1] = 0x1010; // SD: 4, 12
+            beat_pattern[2] = 0x1010; // CP layer
+            beat_pattern[3] = 0x8040; // Low tom accents
+            beat_pattern[4] = 0xEFBF; // Fast trap hi-hat rolls
+            beat_pattern[5] = 0x0040; // OH accent
+            beat_pattern[6] = 0x0001; // Crash downbeat
+            beat_pattern[7] = 0x2492; // 808 Cowbell
+            beat_bpm = 135;
+            showToast("[808 TRAP // 808]", 1000);
             break;
         case 2:
-            beat_pattern[0] = 0x0109;
-            beat_pattern[1] = 0x1010;
-            beat_pattern[2] = 0x5454;
-            beat_pattern[3] = 0x4082;
+            soundManager.setDrumKit(0); // 808
+            beat_pattern[0] = 0x0509; // Laid-back kick
+            beat_pattern[1] = 0x1010; // Snare
+            beat_pattern[2] = 0x0000;
+            beat_pattern[3] = 0x4000; // Soft tom
+            beat_pattern[4] = 0x5454; // Swung hats
+            beat_pattern[5] = 0x0200; // OH swell
+            beat_pattern[6] = 0x0001; // Crash
+            beat_pattern[7] = 0x4082; // Chill synth
             beat_bpm = 90;
-            showToast("[PRESET: LO-FI CHILL]", 1000);
+            showToast("[LO-FI CHILL]", 1000);
             break;
         case 3:
-            beat_pattern[0] = 0x1111;
-            beat_pattern[1] = 0x1010;
-            beat_pattern[2] = 0xAAAA;
-            beat_pattern[3] = 0x5555;
-            beat_bpm = 125;
-            showToast("[PRESET: RETRO DISCO]", 1000);
+            soundManager.setDrumKit(3); // EDM
+            beat_pattern[0] = 0x1111; // Driving 4x4 kick
+            beat_pattern[1] = 0x1010; // Snare
+            beat_pattern[2] = 0x1010; // Clap
+            beat_pattern[3] = 0xE000; // Tom fill 13, 14, 15
+            beat_pattern[4] = 0xAAAA; // Offbeat closed hats
+            beat_pattern[5] = 0x4444; // Offbeat open hats
+            beat_pattern[6] = 0x0101; // Crash on 0 & 8
+            beat_pattern[7] = 0x5555; // EDM arp
+            beat_bpm = 128;
+            showToast("[CYBER EDM // EDM]", 1000);
             break;
     }
     needs_redraw = true;
@@ -751,7 +779,7 @@ void UICore::handleBeatMakerInput() {
             showToast("[STOPPED]", 800);
         } else {
             startBeat();
-            showToast("[PLAYING ▶]", 800);
+            showToast("[PLAYING]", 800);
         }
         needs_redraw = true;
         return;
@@ -762,15 +790,15 @@ void UICore::handleBeatMakerInput() {
         if (beat_cursor_track > 0) {
             beat_cursor_track--;
         } else {
-            beat_cursor_track = 4; // Wrap to control bar
+            beat_cursor_track = BEAT_TRACK_COUNT; // Wrap to control dock (8)
         }
         needs_redraw = true;
     } else if (dn_evt == BTN_EVT_SHORT_PRESS) {
         soundManager.playNavMove();
-        if (beat_cursor_track < 4) {
+        if (beat_cursor_track < BEAT_TRACK_COUNT) {
             beat_cursor_track++;
         } else {
-            beat_cursor_track = 0; // Wrap to Kick
+            beat_cursor_track = 0; // Wrap to Kick (0)
         }
         needs_redraw = true;
     } else if (up_evt == BTN_EVT_REPEAT) {
@@ -782,10 +810,10 @@ void UICore::handleBeatMakerInput() {
         soundManager.playNavMove();
         needs_redraw = true;
     } else if (ok_evt == BTN_EVT_SHORT_PRESS) {
-        if (beat_cursor_track < 4) {
+        if (beat_cursor_track < BEAT_TRACK_COUNT) {
             toggleBeatPad(beat_cursor_track, beat_cursor_step);
         } else {
-            uint8_t action = beat_cursor_step % 4;
+            uint8_t action = beat_cursor_step % 5;
             if (action == 0) {
                 if (beat_playing) stopBeat();
                 else startBeat();
@@ -794,8 +822,13 @@ void UICore::handleBeatMakerInput() {
                 if (beat_bpm > 160) beat_bpm = 80;
                 showToast(("[BPM: " + String(beat_bpm) + "]").c_str(), 800);
             } else if (action == 2) {
-                loadBeatPreset(beat_preset_idx + 1);
+                uint8_t nk = (soundManager.getDrumKit() + 1) % SoundManager::DRUM_KIT_COUNT;
+                soundManager.setDrumKit(nk);
+                soundManager.playDrum(SoundManager::DRUM_CRASH);
+                showToast(("[KIT: " + String(soundManager.getDrumKitName(nk)) + "]").c_str(), 900);
             } else if (action == 3) {
+                loadBeatPreset(beat_preset_idx + 1);
+            } else if (action == 4) {
                 clearBeat();
             }
         }

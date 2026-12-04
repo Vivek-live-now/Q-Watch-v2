@@ -225,17 +225,18 @@ public:
     bool isLabSweepActive() const { return lab_sweep_active; }
     uint16_t getLabSweepFreq() const { return lab_sweep_freq; }
 
-    // Beat Maker getters & state
+    // Beat Maker getters & state (8 Instruments: KD, SD, CP, TM, CH, OH, CR, SY)
+    static const uint8_t BEAT_TRACK_COUNT = 8;
     bool isBeatPlaying() const { return beat_playing; }
     uint8_t getBeatStep() const { return beat_current_step; }
     uint8_t getBeatBpm() const { return beat_bpm; }
     uint8_t getBeatCursorTrack() const { return beat_cursor_track; }
     uint8_t getBeatCursorStep() const { return beat_cursor_step; }
     bool isPadActive(uint8_t track, uint8_t step) const {
-        if (track < 4 && step < 16) return (beat_pattern[track] & (1 << step)) != 0;
+        if (track < BEAT_TRACK_COUNT && step < 16) return (beat_pattern[track] & (1 << step)) != 0;
         return false;
     }
-    uint16_t getBeatPattern(uint8_t track) const { return (track < 4) ? beat_pattern[track] : 0; }
+    uint16_t getBeatPattern(uint8_t track) const { return (track < BEAT_TRACK_COUNT) ? beat_pattern[track] : 0; }
     void toggleBeatPad(uint8_t track, uint8_t step);
     void setBeatBpm(uint8_t bpm) { beat_bpm = bpm; }
     void startBeat();
@@ -571,7 +572,7 @@ public:
     bool needs_redraw;
 
     // Beat Maker state
-    uint16_t beat_pattern[4];
+    uint16_t beat_pattern[BEAT_TRACK_COUNT];
     bool beat_playing;
     uint8_t beat_current_step;
     uint32_t beat_last_step_time;

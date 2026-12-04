@@ -6884,6 +6884,46 @@ void DisplayManager::drawAppAudio() {
             const char* actStr = (field == 3) ? "> [INSERT NOTE]" : ((field == 4) ? "> [DELETE NOTE]" : ((field == 5) ? "> [SAVE & PLAY]" : "  [OK: NEXT FIELD]"));
             oled.drawStr(4, 59, actStr);
         }
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            drawIpsHeaderBar(("MELODY: " + ui.getActiveMelodyName()).c_str(), "EDIT", th, th.accent_cute);
+            if (total == 0) {
+                drawIpsBentoCard(14, 38, 212, 64, 12, th.card, th.card_border);
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.text_secondary);
+                s_ips_canvas.drawString("(NO NOTES IN MELODY)", 120, 70);
+            } else {
+                auto drawCEditRow = [&](int y, const char* lbl, const char* val, bool act) {
+                    drawIpsBentoCard(8, y, 224, 21, 6, act ? th.card : th.bg_alt, act ? th.accent_primary : th.dim);
+                    s_ips_canvas.setFont(&fonts::Font2);
+                    s_ips_canvas.setTextDatum(ML_DATUM);
+                    s_ips_canvas.setTextColor(act ? th.text_primary : th.text_secondary);
+                    s_ips_canvas.drawString(lbl, 16, y + 10);
+                    drawIpsValueBadge(224, y + 10, val, th, act);
+                };
+                char b0[16], b1[16], b2[16];
+                snprintf(b0, sizeof(b0), "%d/%d", cursor + 1, total);
+                snprintf(b1, sizeof(b1), "%d Hz", notes[cursor].freq);
+                snprintf(b2, sizeof(b2), "%d ms", notes[cursor].duration);
+                drawCEditRow(27, "NOTE POSITION", b0, field == 0);
+                drawCEditRow(51, "FREQUENCY", b1, field == 1);
+                drawCEditRow(75, "DURATION", b2, field == 2);
+                const char* act_lbl = (field == 3) ? "INSERT NOTE" : ((field == 4) ? "DELETE NOTE" : ((field == 5) ? "SAVE & PLAY" : "OK: NEXT FIELD"));
+                s_ips_canvas.fillSmoothRoundRect(8, 100, 224, 22, 7, (field >= 3) ? th.accent_cute : th.bg_alt);
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor((field >= 3) ? th.bg : th.accent_secondary);
+                s_ips_canvas.drawString(act_lbl, 120, 111);
+            }
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
     } else if (sub == SoundSubmenu::COMPOSER) {
         oled.setFont(u8g2_font_6x10_tf);
         oled.drawStr(10, 12, "BASIC COMPOSER");
@@ -6902,6 +6942,41 @@ void DisplayManager::drawAppAudio() {
 
         oled.setFont(u8g2_font_4x6_tr);
         oled.drawStr(4, 62, "OK:ADD L-OK:PLAY&SAVE");
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            char sb[16];
+            snprintf(sb, sizeof(sb), "%d NTS", ui.getComposerCount());
+            drawIpsHeaderBar("BASIC COMPOSER", sb, th, th.accent_primary);
+
+            drawIpsBentoCard(8, 28, 108, 62, 11, th.card, th.accent_primary);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("NOTE [UP]", 62, 42);
+            s_ips_canvas.setFont(&fonts::Font4);
+            s_ips_canvas.setTextColor(th.accent_primary);
+            s_ips_canvas.drawString(n_names[ui.getComposerNoteIdx()], 62, 68);
+
+            drawIpsBentoCard(124, 28, 108, 62, 11, th.card, th.accent_secondary);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_secondary);
+            s_ips_canvas.drawString("DURATION [DN]", 178, 42);
+            s_ips_canvas.setFont(&fonts::Font4);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString(d_names[ui.getComposerDurIdx()], 178, 68);
+
+            s_ips_canvas.fillSmoothRoundRect(8, 98, 224, 24, 7, th.bg_alt);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.good);
+            s_ips_canvas.drawString("[OK] ADD NOTE   [HOLD OK] PLAY & SAVE", 120, 110);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
     } else if (sub == SoundSubmenu::LAB) {
         drawStandardMenu("SOUND LAB", ui.sound_lab_items, UICore::SOUND_LAB_ITEM_COUNT, ui.getSoundSelection(), ui.getSoundScrollOffset());
     } else if (sub == SoundSubmenu::METRONOME) {
@@ -6923,6 +6998,48 @@ void DisplayManager::drawAppAudio() {
         }
 
         oled.drawStr(22, 62, ui.isMetronomeActive() ? "[RUNNING]" : "[STOPPED]");
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            bool active = ui.isMetronomeActive();
+            drawIpsHeaderBar("METRONOME", active ? "RUN" : "STOP", th, active ? th.good : th.warn);
+
+            drawIpsBentoCard(14, 28, 212, 42, 10, th.card, th.accent_primary);
+            char bpm_b[16];
+            snprintf(bpm_b, sizeof(bpm_b), "%d BPM", ui.getMetronomeBpm());
+            s_ips_canvas.setFont(&fonts::Font4);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString(bpm_b, 120, 49);
+
+            for (int i = 1; i <= 4; i++) {
+                int ox = 48 + (i - 1) * 48;
+                bool lit = (i == beat && active);
+                uint16_t ocol = (i == 1) ? th.warn : th.good;
+                if (lit) {
+                    s_ips_canvas.fillSmoothCircle(ox, 90, 13, ocol);
+                    s_ips_canvas.setTextColor(th.bg);
+                } else {
+                    s_ips_canvas.fillSmoothCircle(ox, 90, 13, th.card);
+                    s_ips_canvas.drawCircle(ox, 90, 13, th.dim);
+                    s_ips_canvas.setTextColor(th.text_secondary);
+                }
+                s_ips_canvas.setFont(&fonts::Font2);
+                char bn[4];
+                snprintf(bn, sizeof(bn), "%d", i);
+                s_ips_canvas.drawString(bn, ox, 90);
+            }
+
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString("[UP/DN] BPM   [OK] START/STOP", 120, 117);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
     } else if (sub == SoundSubmenu::MORSE) {
         oled.setFont(u8g2_font_6x10_tf);
         oled.drawStr(15, 12, "MORSE SOUNDER");
@@ -6931,6 +7048,32 @@ void DisplayManager::drawAppAudio() {
         oled.drawStr(10, 30, "UP:   TX CQ CQ");
         oled.drawStr(10, 42, "DN:   TX SOS");
         oled.drawStr(10, 54, "OK:   CUSTOM TEXT");
+
+#if QWATCH_M5STICKS3
+        if (isIpsColorMode()) {
+            const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+            s_ips_canvas.fillScreen(th.bg);
+            drawIpsHeaderBar("MORSE SOUNDER", "CW", th, th.warn);
+            auto drawMorseCard = [&](int y, const char* key, const char* desc, uint16_t col) {
+                drawIpsBentoCard(10, y, 220, 28, 8, th.card, col);
+                s_ips_canvas.fillSmoothRoundRect(16, y + 6, 44, 16, 5, col);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.bg);
+                s_ips_canvas.drawString(key, 38, y + 14);
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(th.text_primary);
+                s_ips_canvas.drawString(desc, 70, y + 14);
+            };
+            drawMorseCard(28, "UP", "TX CQ CQ", th.accent_secondary);
+            drawMorseCard(61, "DN", "TX SOS", th.alert);
+            drawMorseCard(94, "OK", "CUSTOM TEXT", th.good);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            drawIpsBottomStrip(th);
+            setIpsFullFrameReady(true);
+        }
+#endif
     } else if (sub == SoundSubmenu::POLY_SYNTH) {
         drawPolySynth();
     } else if (sub == SoundSubmenu::TUNES) {
@@ -7005,6 +7148,82 @@ void DisplayManager::drawPolySynth() {
     } else {
         oled.drawStr(4, 62, "OK:PLAY/STP  UP/DN:SONG");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar(polySynth.getSongName(polySynth.getActiveSong()), polySynth.isPlaying() ? "PLAY" : "STOP", th, polySynth.isPlaying() ? th.good : th.warn);
+
+        const uint16_t ch_cols[4] = {th.accent_primary, th.accent_secondary, th.good, th.warn};
+        for (uint8_t ch = 0; ch < PolySynth::NUM_CHANNELS; ch++) {
+            int ry = 26 + ch * 18;
+            bool muted = polySynth.isMuted(ch);
+            uint16_t freq = polySynth.getChannelFreq(ch);
+            uint8_t vol = polySynth.getChannelVolume(ch);
+            uint16_t col = muted ? th.dim : ch_cols[ch];
+
+            drawIpsBentoCard(6, ry, 152, 16, 4, th.card, muted ? th.dim : col);
+            char cb[24];
+            if (muted) snprintf(cb, sizeof(cb), "C%u MUTE", ch + 1);
+            else if (freq > 0) snprintf(cb, sizeof(cb), "C%u %4uHz", ch + 1, freq);
+            else snprintf(cb, sizeof(cb), "C%u ----Hz", ch + 1);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(muted ? th.text_secondary : th.text_primary);
+            s_ips_canvas.drawString(cb, 11, ry + 8);
+
+            s_ips_canvas.fillRoundRect(92, ry + 4, 60, 7, 2, th.bg_alt);
+            if (vol > 0 && freq > 0 && !muted) {
+                int fw = (vol * 60) / 15;
+                if (fw > 60) fw = 60;
+                s_ips_canvas.fillRoundRect(92, ry + 4, fw, 7, 2, col);
+            }
+        }
+
+        // Live Oscilloscope Card (Right)
+        const int ox = 164, oy = 26, ow = 70, oh = 70;
+        drawIpsBentoCard(ox, oy, ow, oh, 8, th.card, th.accent_primary);
+        s_ips_canvas.drawFastHLine(ox + 4, oy + oh / 2, ow - 8, th.dim);
+        const uint8_t* osc = polySynth.getLastRenderedBuffer();
+        if (osc && (polySynth.isPlaying() || polySynth.isAnyVoiceActive())) {
+            int px = ox + 4;
+            int py = oy + oh - 6 - ((static_cast<int>(osc[0]) * (oh - 12)) / 255);
+            for (int i = 1; i < 64; i++) {
+                int cx = ox + 4 + (i * (ow - 8)) / 63;
+                int cy = oy + oh - 6 - ((static_cast<int>(osc[i]) * (oh - 12)) / 255);
+                s_ips_canvas.drawLine(px, py, cx, cy, th.accent_cute);
+                px = cx;
+                py = cy;
+            }
+        }
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("I2S PCM", ox + ow / 2, oy + oh - 8);
+
+        // 16-Step Sequence Bar or Controls
+        if (polySynth.isPlaying()) {
+            uint16_t step = polySynth.getSongStep();
+            for (uint16_t s = 0; s < 16; s++) {
+                int bx = 8 + s * 14;
+                if (s == step) {
+                    s_ips_canvas.fillSmoothRoundRect(bx, 102, 11, 18, 3, th.accent_primary);
+                } else {
+                    s_ips_canvas.fillSmoothRoundRect(bx, 104, 11, 14, 3, (s % 4 == 0) ? th.card_border : th.bg_alt);
+                }
+            }
+        } else {
+            s_ips_canvas.fillSmoothRoundRect(6, 102, 228, 20, 6, th.bg_alt);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString("[OK] PLAY/STOP  [HOLD] MUTE  [U/D] SONG", 120, 112);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppMochi() {
@@ -7530,23 +7749,17 @@ void DisplayManager::drawBeatMaker() {
     oled.setFont(getTitleFont());
     oled.drawStr(2, 8, "BEAT MAKER");
 
-    // Status: Playing / Stopped
-    if (ui.isBeatPlaying()) {
-        oled.drawStr(66, 8, "\226 PLAY");
-    } else {
-        oled.drawStr(66, 8, "■ STOP");
-    }
-
-    char bpm_buf[16];
-    snprintf(bpm_buf, sizeof(bpm_buf), "%d BPM", ui.getBeatBpm());
-    oled.drawStr(96, 8, bpm_buf);
-    oled.drawHLine(0, 10, 128);
-
-    const char* trk_names[4] = {"KD", "SD", "HH", "SY"};
     uint8_t cur_trk = ui.getBeatCursorTrack();
     uint8_t cur_stp = ui.getBeatCursorStep();
     uint8_t play_stp = ui.getBeatStep();
     bool playing = ui.isBeatPlaying();
+    uint8_t kit_idx = soundManager.getDrumKit();
+    const char* kit_name = soundManager.getDrumKitName(kit_idx);
+
+    char hdr_buf[20];
+    snprintf(hdr_buf, sizeof(hdr_buf), "%s %dB", kit_name, ui.getBeatBpm());
+    oled.drawStr(66, 8, hdr_buf);
+    oled.drawHLine(0, 10, 128);
 
     // Draw playhead tick at top
     if (playing) {
@@ -7554,11 +7767,13 @@ void DisplayManager::drawBeatMaker() {
         oled.drawVLine(px + 2, 10, 2);
     }
 
-    // 4 Tracks × 16 Steps
-    for (int t = 0; t < 4; t++) {
-        int y = 13 + t * 8;
+    // 4-row scrolling window over 8 drum/cymbal tracks for 1-bit OLED & Q-Link
+    int oled_off = (cur_trk >= 4 && cur_trk < UICore::BEAT_TRACK_COUNT) ? 4 : 0;
+    for (int row = 0; row < 4; row++) {
+        int t = oled_off + row;
+        int y = 13 + row * 8;
         oled.setFont(u8g2_font_4x6_tr);
-        oled.drawStr(2, y + 6, trk_names[t]);
+        oled.drawStr(2, y + 6, soundManager.getDrumShortName(t));
 
         for (int s = 0; s < 16; s++) {
             int pad_x = 18 + s * 6;
@@ -7569,7 +7784,6 @@ void DisplayManager::drawBeatMaker() {
             if (active) {
                 oled.drawBox(pad_x, y, 5, 6);
                 if (is_head) {
-                    // Flash when hit
                     oled.setDrawColor(0);
                     oled.drawPixel(pad_x + 2, y + 3);
                     oled.setDrawColor(1);
@@ -7577,69 +7791,111 @@ void DisplayManager::drawBeatMaker() {
             } else {
                 oled.drawFrame(pad_x, y, 5, 6);
                 if (s % 4 == 0) {
-                    oled.drawPixel(pad_x + 2, y + 3); // Downbeat guide dot
+                    oled.drawPixel(pad_x + 2, y + 3);
                 }
             }
 
             if (is_cursor) {
-                // Highlight outline
                 oled.drawFrame(pad_x - 1, y - 1, 7, 8);
             }
         }
     }
 
-    // Bottom Control Bar (Track index 4)
+    // Bank arrow hint (right edge)
+    oled.setFont(u8g2_font_4x6_tr);
+    oled.drawStr(120, 19, oled_off == 0 ? "1" : "2");
+    oled.drawStr(120, 39, oled_off == 0 ? "v" : "^");
+
+    // Bottom 5-button Control Dock (Track index 8)
     oled.drawHLine(0, 47, 128);
     oled.setFont(u8g2_font_4x6_tr);
 
-    uint8_t ctrl_sel = (cur_trk == 4) ? (cur_stp % 4) : 255;
-
-    // Button 0: PLAY / STOP
-    const char* b0_label = playing ? "STOP" : "PLAY";
-    if (ctrl_sel == 0) {
-        oled.drawRBox(2, 49, 28, 12, 2);
-        oled.setDrawColor(0);
-        oled.drawStr(6, 58, b0_label);
-        oled.setDrawColor(1);
-    } else {
-        oled.drawRFrame(2, 49, 28, 12, 2);
-        oled.drawStr(6, 58, b0_label);
+    uint8_t ctrl_sel = (cur_trk == UICore::BEAT_TRACK_COUNT) ? (cur_stp % 5) : 255;
+    char bpm_short[8];
+    snprintf(bpm_short, sizeof(bpm_short), "%dB", ui.getBeatBpm());
+    const char* oled_lbls[5] = { playing ? "STOP" : "PLAY", bpm_short, kit_name, "PRST", "CLR" };
+    for (int b = 0; b < 5; b++) {
+        int bx = 2 + b * 25;
+        if (ctrl_sel == b) {
+            oled.drawRBox(bx, 49, 24, 12, 2);
+            oled.setDrawColor(0);
+            oled.drawStr(bx + 3, 58, oled_lbls[b]);
+            oled.setDrawColor(1);
+        } else {
+            oled.drawRFrame(bx, 49, 24, 12, 2);
+            oled.drawStr(bx + 3, 58, oled_lbls[b]);
+        }
     }
 
-    // Button 1: BPM
-    char b1_label[16];
-    snprintf(b1_label, sizeof(b1_label), "%dBPM", ui.getBeatBpm());
-    if (ctrl_sel == 1) {
-        oled.drawRBox(33, 49, 29, 12, 2);
-        oled.setDrawColor(0);
-        oled.drawStr(36, 58, b1_label);
-        oled.setDrawColor(1);
-    } else {
-        oled.drawRFrame(33, 49, 29, 12, 2);
-        oled.drawStr(36, 58, b1_label);
-    }
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char bbadge[24];
+        snprintf(bbadge, sizeof(bbadge), "%dB %s", ui.getBeatBpm(), kit_name);
+        drawIpsHeaderBar("BEAT MAKER", bbadge, th, playing ? th.good : th.accent_primary);
 
-    // Button 2: PRESET
-    if (ctrl_sel == 2) {
-        oled.drawRBox(65, 49, 32, 12, 2);
-        oled.setDrawColor(0);
-        oled.drawStr(68, 58, "PRESET");
-        oled.setDrawColor(1);
-    } else {
-        oled.drawRFrame(65, 49, 32, 12, 2);
-        oled.drawStr(68, 58, "PRESET");
-    }
+        const uint16_t trk_cols[UICore::BEAT_TRACK_COUNT] = {
+            th.alert,                  // 0: KD Kick
+            th.warn,                   // 1: SD Snare
+            uiRgb565(255, 145, 75),    // 2: CP Clap
+            th.accent_cute,            // 3: TM Tom
+            th.accent_secondary,       // 4: CH Closed Hat
+            uiRgb565(90, 225, 255),    // 5: OH Open Hat
+            uiRgb565(255, 215, 80),    // 6: CR Crash Cymbal
+            th.good                    // 7: SY Synth/Bell
+        };
 
-    // Button 3: CLEAR
-    if (ctrl_sel == 3) {
-        oled.drawRBox(100, 49, 26, 12, 2);
-        oled.setDrawColor(0);
-        oled.drawStr(104, 58, "CLR");
-        oled.setDrawColor(1);
-    } else {
-        oled.drawRFrame(100, 49, 26, 12, 2);
-        oled.drawStr(104, 58, "CLR");
+        for (int t = 0; t < UICore::BEAT_TRACK_COUNT; t++) {
+            int ry = 25 + t * 9;
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(cur_trk == t ? th.text_primary : trk_cols[t]);
+            s_ips_canvas.drawString(soundManager.getDrumShortName(t), 5, ry + 4);
+
+            for (int s = 0; s < 16; s++) {
+                int px = 26 + s * 13;
+                bool active = ui.isPadActive(t, s);
+                bool is_cursor = (cur_trk == t && cur_stp == s);
+                bool is_head = (playing && play_stp == s);
+                if (active) {
+                    uint16_t pcol = is_head ? th.text_primary : trk_cols[t];
+                    s_ips_canvas.fillSmoothRoundRect(px, ry + 1, 11, 7, 2, pcol);
+                } else {
+                    s_ips_canvas.fillSmoothRoundRect(px, ry + 1, 11, 7, 2, is_head ? th.card_border : th.bg_alt);
+                    if (s % 4 == 0) s_ips_canvas.drawPixel(px + 5, ry + 4, trk_cols[t]);
+                }
+                if (is_cursor) {
+                    s_ips_canvas.drawRoundRect(px - 1, ry, 13, 9, 2, th.text_primary);
+                }
+            }
+        }
+
+        // Bottom 5-Button Action Dock (PLAY/STOP, BPM, KIT, PRST, CLR)
+        const char* btn_lbls[5] = { playing ? "STOP" : "PLAY", bpm_short, kit_name, "PRST", "CLR" };
+        const uint16_t btn_cols[5] = {
+            playing ? th.alert : th.good,
+            th.accent_secondary,
+            th.accent_primary,
+            th.accent_cute,
+            th.warn
+        };
+        for (int b = 0; b < 5; b++) {
+            int bx = 7 + b * 46;
+            bool bsel = (ctrl_sel == b);
+            s_ips_canvas.fillSmoothRoundRect(bx, 101, 43, 21, 5, bsel ? btn_cols[b] : th.card);
+            if (!bsel) s_ips_canvas.drawRoundRect(bx, 101, 43, 21, 5, btn_cols[b]);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(bsel ? th.bg : th.text_primary);
+            s_ips_canvas.drawString(btn_lbls[b], bx + 21, 111);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
     }
+#endif
 }
 
 void DisplayManager::drawJukebox() {
@@ -7683,6 +7939,18 @@ void DisplayManager::drawJukebox() {
     }
 
     drawScrollBar(offset, JUKEBOX_COUNT);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const char* vals[JUKEBOX_COUNT] = {"", "", "", "", "", ""};
+        for (int i = 0; i < JUKEBOX_COUNT; i++) {
+            if (i == 5) vals[i] = ">";
+            else if (i == sel && ui.isJukeboxPlaying()) vals[i] = "RUN";
+        }
+        drawIpsStandardMenuImpl("JUKEBOX TUNES", tune_names, JUKEBOX_COUNT, sel, offset, nullptr, vals);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawManualTimeSet() {

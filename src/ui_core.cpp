@@ -130,11 +130,15 @@ UICore::UICore() :
     manual_month(10),
     manual_day(18) {
     toast_msg[0] = '\0';
-    // Default upbeat rhythm pattern
-    beat_pattern[0] = 0x1111; // Kick: 0, 4, 8, 12
-    beat_pattern[1] = 0x1010; // Snare: 4, 12
-    beat_pattern[2] = 0x5555; // Hi-Hat: 0, 2, 4, 6, 8, 10, 12, 14
-    beat_pattern[3] = 0x0820; // Synth: 5, 11
+    // Default upbeat 8-track drum & cymbal rhythm pattern
+    beat_pattern[0] = 0x1111; // KD: 0, 4, 8, 12
+    beat_pattern[1] = 0x1010; // SD: 4, 12
+    beat_pattern[2] = 0x1000; // CP: 12
+    beat_pattern[3] = 0x0000; // TM: off
+    beat_pattern[4] = 0x5555; // CH: 8th notes
+    beat_pattern[5] = 0x0404; // OH: 2, 10
+    beat_pattern[6] = 0x0001; // CR: Crash on step 0
+    beat_pattern[7] = 0x0820; // SY: 5, 11
 }
 
 void UICore::setIrActiveRemotePath(const String& path) {
@@ -531,11 +535,15 @@ void UICore::loop() {
         if (millis() - beat_last_step_time >= step_interval) {
             beat_last_step_time = millis();
             beat_current_step = (beat_current_step + 1) % 16;
-            if (isPadActive(0, beat_current_step)) soundManager.playKick();
-            if (isPadActive(1, beat_current_step)) soundManager.playSnare();
-            if (isPadActive(2, beat_current_step)) soundManager.playHiHat();
-            if (isPadActive(3, beat_current_step)) soundManager.playSynthNote(beat_current_step % 8);
-            if (current_state == UIState::APP_BEAT_MAKER) needs_redraw = true;
+            for (uint8_t t = 0; t < BEAT_TRACK_COUNT; t++) {
+                if (isPadActive(t, beat_current_step)) {
+                    soundManager.playDrum(t, beat_current_step);
+                }
+            }
+            if (current_state == UIState::APP_BEAT_MAKER ||
+                (current_state == UIState::APP_AUDIO && sound_submenu == SoundSubmenu::BEAT_MAKER)) {
+                needs_redraw = true;
+            }
         }
     }
 
@@ -597,6 +605,8 @@ void UICore::loop() {
             } else {
                 if (sound_submenu == SoundSubmenu::POLY_SYNTH) {
                     polySynth.stopSong();
+                } else if (sound_submenu == SoundSubmenu::BEAT_MAKER) {
+                    stopBeat();
                 }
                 sound_submenu = SoundSubmenu::MAIN;
                 sound_selection = 0;

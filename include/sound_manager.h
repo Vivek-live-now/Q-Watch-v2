@@ -55,7 +55,25 @@ public:
     const char* getTuneName(uint8_t idx) const;
     static const uint8_t TUNE_COUNT = 5;
 
-    // Drum Machine Synthesizer (Beat Maker)
+    // Drum Machine Synthesizer (Beat Maker — 8 Instruments x 4 Kits)
+    enum DrumId : uint8_t {
+        DRUM_KICK = 0,
+        DRUM_SNARE = 1,
+        DRUM_CLAP = 2,
+        DRUM_TOM = 3,
+        DRUM_CH = 4,
+        DRUM_OH = 5,
+        DRUM_CRASH = 6,
+        DRUM_PERC = 7,
+        DRUM_COUNT = 8
+    };
+    static const uint8_t DRUM_KIT_COUNT = 4;
+
+    void setDrumKit(uint8_t kit_idx);
+    uint8_t getDrumKit() const { return drum_kit_idx; }
+    const char* getDrumKitName(uint8_t kit_idx) const;
+    const char* getDrumShortName(uint8_t drum_id) const;
+    void playDrum(uint8_t drum_id, uint8_t step_variant = 0);
     void playKick();
     void playSnare();
     void playHiHat();
@@ -94,6 +112,7 @@ private:
     uint8_t current_note_index;
     uint32_t note_start_time;
     uint8_t active_duty_pct;
+    uint8_t drum_kit_idx;
     bool is_playing;
     bool is_tone_active;
     bool ir_rx_muted;
