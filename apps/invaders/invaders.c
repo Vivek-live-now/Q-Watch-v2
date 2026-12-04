@@ -554,8 +554,123 @@ static void draw_alien(int16_t x, int16_t y, uint8_t type, uint8_t frame) {
     }
 }
 
+static bool invaders_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+#define INV_X(x) ((int16_t)(((int32_t)(x) * 15) / 8))
+#define INV_Y(y) ((int16_t)(20 + ((int32_t)(y) - 8) * 2))
+
+static void draw_alien_color(int16_t x, int16_t y, uint8_t type, uint8_t frame) {
+    const uint8_t* rows = NULL;
+    uint16_t col = QRGB565(96, 255, 148);
+    if (type == 0) {
+        rows = (frame == 0) ? s_alien_top_f0 : s_alien_top_f1;
+        col = QRGB565(255, 92, 224);
+    } else if (type == 1) {
+        rows = (frame == 0) ? s_alien_mid_f0 : s_alien_mid_f1;
+        col = QRGB565(0, 232, 255);
+    } else {
+        rows = (frame == 0) ? s_alien_bot_f0 : s_alien_bot_f1;
+        col = QRGB565(104, 255, 140);
+    }
+    int16_t cx = INV_X(x);
+    int16_t cy = INV_Y(y);
+    for (int r = 0; r < 6; r++) {
+        uint8_t byte = rows[r];
+        for (int c = 0; c < 8; c++) {
+            if (byte & (0x80 >> c)) {
+                g_api->color_rect(cx + c * 2, cy + r * 2, 2, 2, col, true);
+            }
+        }
+    }
+}
+
+static void invaders_render_color(void) {
+    const uint16_t bg_c     = QRGB565(8, 10, 24);
+    const uint16_t hud_bg   = QRGB565(16, 22, 46);
+    const uint16_t cyan_c   = QRGB565(0, 238, 255);
+    const uint16_t red_c    = QRGB565(255, 76, 108);
+    const uint16_t gold_c   = QRGB565(255, 220, 78);
+    const uint16_t green_c  = QRGB565(80, 248, 138);
+    const uint16_t white_c  = QRGB565(240, 248, 255);
+
+    g_api->color_clear(bg_c);
+    g_api->color_rect(0, 0, 240, 17, hud_bg, true);
+    g_api->color_line(0, 17, 239, 17, cyan_c);
+
+    char hud_buf[36];
+    snprintf(hud_buf, sizeof(hud_buf), "%04d  HI:%04d  W%d", s_score, s_high_score, s_wave);
+    g_api->color_text(8, 5, hud_buf, white_c, white_c, 0);
+
+    for (int l = 0; l < s_lives; l++) {
+        int16_t lx = (int16_t)(192 + l * 15);
+        g_api->color_rect(lx, 8, 10, 5, cyan_c, true);
+        g_api->color_rect(lx + 3, 5, 4, 3, white_c, true);
+    }
+
+    if (s_ufo.active) {
+        int16_t ux = INV_X((int)s_ufo.x);
+        int16_t uy = INV_Y((int)s_ufo.y);
+        for (int r = 0; r < 5; r++) {
+            uint8_t bits = s_ufo_bmp[r];
+            for (int c = 0; c < 8; c++) {
+                if (bits & (0x80 >> c)) g_api->color_rect(ux + c * 2, uy + r * 2, 2, 2, red_c, true);
+            }
+        }
+    }
+
+    for (int r = 0; r < NUM_ALIEN_ROWS; r++) {
+        for (int c = 0; c < NUM_ALIEN_COLS; c++) {
+            if (s_aliens[r][c].alive) {
+                draw_alien_color((int16_t)s_aliens[r][c].x, (int16_t)s_aliens[r][c].y, s_aliens[r][c].type, s_anim_frame);
+            }
+        }
+    }
+
+    for (int b = 0; b < NUM_BUNKERS; b++) {
+        if (s_bunkers[b].hp <= 0) continue;
+        int16_t bx = INV_X(s_bunkers[b].x);
+        int16_t by = INV_Y(s_bunkers[b].y);
+        int8_t hp = s_bunkers[b].hp;
+        uint16_t bc = (hp >= 4) ? green_c : ((hp == 3) ? gold_c : ((hp == 2) ? QRGB565(255, 150, 56) : red_c));
+        g_api->color_round_rect(bx, by, 22, 8, 2, bc, hp >= 3);
+        if (hp >= 3) g_api->color_rect(bx + 7, by + 5, 8, 4, bg_c, true);
+    }
+
+    for (int i = 0; i < MAX_PLAYER_BULLETS; i++) {
+        if (s_player_bullets[i].active) {
+            g_api->color_rect(INV_X((int)s_player_bullets[i].x), INV_Y((int)s_player_bullets[i].y), 2, 6, cyan_c, true);
+        }
+    }
+    for (int i = 0; i < MAX_ALIEN_BULLETS; i++) {
+        if (s_alien_bullets[i].active) {
+            g_api->color_rect(INV_X((int)s_alien_bullets[i].x), INV_Y((int)s_alien_bullets[i].y), 3, 6, gold_c, true);
+        }
+    }
+
+    int16_t sx = INV_X((int)s_player_x);
+    int16_t sy = INV_Y((int)s_player_y);
+    g_api->color_round_rect(sx, sy + 4, 17, 6, 2, cyan_c, true);
+    g_api->color_rect(sx + 6, sy + 1, 5, 4, white_c, true);
+
+    if (s_state == GAME_STATE_WAVE_CLEAR || s_state == GAME_STATE_GAME_OVER) {
+        uint16_t oc = (s_state == GAME_STATE_GAME_OVER) ? red_c : green_c;
+        g_api->color_round_rect(42, 44, 156, 46, 8, hud_bg, true);
+        g_api->color_round_rect(42, 44, 156, 46, 8, oc, false);
+        g_api->color_text(s_state == GAME_STATE_GAME_OVER ? 74 : 56, 52, s_state == GAME_STATE_GAME_OVER ? "GAME OVER" : "WAVE CLEARED!", oc, hud_bg, 1);
+        g_api->color_text(68, 72, "[OK] TO CONTINUE", white_c, hud_bg, 0);
+    }
+
+    g_api->color_flush();
+}
+
 void invaders_render(void) {
     if (!g_api) return;
+    if (invaders_has_color()) {
+        invaders_render_color();
+        return;
+    }
     g_api->clear_screen();
 
     // 1. Top HUD Bar (Score, High Score, Wave)

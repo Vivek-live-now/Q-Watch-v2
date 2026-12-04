@@ -425,8 +425,135 @@ void bounce_update(float dt) {
     s_cam_x += (target_cam - s_cam_x) * 0.15f;
 }
 
+static bool bounce_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+#define BNC_X(x) ((int16_t)(((int32_t)(x) * 15) / 8))
+#define BNC_Y(y) ((int16_t)(8 + ((int32_t)(y) * 2)))
+
+static void bounce_render_color(void) {
+    const uint16_t sky_c    = QRGB565(14, 24, 52);
+    const uint16_t hud_bg   = QRGB565(20, 32, 68);
+    const uint16_t stone_c  = QRGB565(96, 114, 148);
+    const uint16_t grass_c  = QRGB565(64, 224, 128);
+    const uint16_t spike_c  = QRGB565(255, 76, 108);
+    const uint16_t gold_c   = QRGB565(255, 214, 60);
+    const uint16_t ball_c   = QRGB565(255, 82, 98);
+    const uint16_t cyan_c   = QRGB565(0, 238, 255);
+    const uint16_t white_c  = QRGB565(245, 250, 255);
+
+    g_api->color_clear(sky_c);
+
+    int16_t cam = (int16_t)roundf(s_cam_x);
+
+    // Platforms
+    for (int p = 0; p < s_num_platforms; p++) {
+        int16_t gx = (int16_t)s_platforms[p].x - cam;
+        int16_t gw = (int16_t)s_platforms[p].w;
+        if (gx + gw >= 0 && gx < 128) {
+            int16_t px = BNC_X(gx);
+            int16_t py = BNC_Y((int16_t)s_platforms[p].y);
+            int16_t pw = (int16_t)((gw * 15) / 8);
+            int16_t ph = (int16_t)((int16_t)s_platforms[p].h * 2);
+            if (ph < 4) ph = 4;
+            g_api->color_round_rect(px, py, pw, ph, 2, stone_c, true);
+            g_api->color_rect(px, py, pw, 2, grass_c, true);
+        }
+    }
+
+    // Spikes
+    for (int s = 0; s < s_num_spikes; s++) {
+        int16_t sx_g = (int16_t)s_spikes[s].x - cam;
+        if (sx_g >= -6 && sx_g < 134) {
+            int16_t sx = BNC_X(sx_g);
+            int16_t sy = BNC_Y((int16_t)s_spikes[s].y);
+            if (s_spikes[s].is_ceiling) {
+                g_api->color_triangle(sx - 5, sy, sx + 5, sy, sx, sy + 10, spike_c, true);
+            } else {
+                g_api->color_triangle(sx - 5, sy, sx + 5, sy, sx, sy - 10, spike_c, true);
+            }
+        }
+    }
+
+    // Gold Rings
+    for (int r = 0; r < s_num_rings; r++) {
+        if (!s_rings[r].collected) {
+            int16_t rx_g = (int16_t)s_rings[r].x - cam;
+            if (rx_g >= -6 && rx_g < 134) {
+                int16_t rx = BNC_X(rx_g);
+                int16_t ry = BNC_Y((int16_t)s_rings[r].y);
+                g_api->color_circle(rx, ry, 7, gold_c, false);
+                g_api->color_circle(rx, ry, 6, gold_c, false);
+            }
+        }
+    }
+
+    // Exit Gate
+    int16_t gx_g = (int16_t)s_goal_x - cam;
+    if (gx_g >= -10 && gx_g < 138) {
+        int16_t gx = BNC_X(gx_g);
+        int16_t gy = BNC_Y((int16_t)s_goal_y);
+        g_api->color_round_rect(gx - 8, gy - 16, 16, 32, 3, cyan_c, false);
+        if (s_goal_open) {
+            g_api->color_triangle(gx, gy - 15, gx + 8, gy - 8, gx, gy, grass_c, true);
+        } else {
+            g_api->color_round_rect(gx - 4, gy - 4, 8, 8, 2, gold_c, true);
+        }
+    }
+
+    // Ball
+    if (s_state != BOUNCE_STATE_GAME_OVER) {
+        bool draw_ball = true;
+        if (s_respawn_timer > 0.0f) draw_ball = (((int)(s_respawn_timer * 15.0f)) % 2 == 0);
+        if (draw_ball) {
+            int16_t bx = BNC_X((int16_t)roundf(s_ball_x) - cam);
+            int16_t by = BNC_Y((int16_t)roundf(s_ball_y));
+            int16_t r = (int16_t)s_radius * 2;
+            g_api->color_circle(bx, by, r, ball_c, true);
+            g_api->color_circle(bx - 2, by - 2, 2, white_c, true);
+        }
+    }
+
+    // Top HUD
+    g_api->color_rect(0, 0, 240, 17, hud_bg, true);
+    g_api->color_line(0, 17, 239, 17, cyan_c);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "LV%d   SC:%d", s_level, s_score);
+    g_api->color_text(6, 5, buf, white_c, white_c, 0);
+    for (int l = 0; l < s_lives; l++) {
+        g_api->color_circle((int16_t)(135 + l * 13), 8, 4, ball_c, true);
+    }
+    snprintf(buf, sizeof(buf), "RING:%d", s_rings_left);
+    g_api->color_text(188, 5, buf, gold_c, gold_c, 0);
+
+    if (s_state != BOUNCE_STATE_PLAYING) {
+        uint16_t bc = (s_state == BOUNCE_STATE_GAME_OVER) ? spike_c : cyan_c;
+        g_api->color_round_rect(32, 34, 176, 66, 8, hud_bg, true);
+        g_api->color_round_rect(32, 34, 176, 66, 8, bc, false);
+        if (s_state == BOUNCE_STATE_TITLE) {
+            g_api->color_text(56, 44, "NOKIA BOUNCE", gold_c, hud_bg, 1);
+            g_api->color_text(72, 76, "[OK] TO BOUNCE", white_c, hud_bg, 0);
+        } else if (s_state == BOUNCE_STATE_LEVEL_CLEAR) {
+            g_api->color_text(58, 44, "LEVEL CLEAR!", grass_c, hud_bg, 1);
+            snprintf(buf, sizeof(buf), "NEXT LEVEL %d", s_level + 1);
+            g_api->color_text(78, 76, buf, white_c, hud_bg, 0);
+        } else {
+            g_api->color_text(74, 44, "GAME OVER", spike_c, hud_bg, 1);
+            snprintf(buf, sizeof(buf), "BEST:%d  [OK] RETRY", s_high_score);
+            g_api->color_text(60, 76, buf, white_c, hud_bg, 0);
+        }
+    }
+
+    g_api->color_flush();
+}
+
 void bounce_render(void) {
     if (!g_api) return;
+    if (bounce_has_color()) {
+        bounce_render_color();
+        return;
+    }
 
     g_api->clear_screen();
 

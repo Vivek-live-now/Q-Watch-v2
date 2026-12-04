@@ -265,8 +265,86 @@ void snake_update(float dt) {
     }
 }
 
+static bool snake_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+static void snake_render_color(void) {
+    const uint16_t bg_col    = QRGB565(10, 18, 16);
+    const uint16_t hud_bg    = QRGB565(18, 30, 28);
+    const uint16_t border_c  = QRGB565(46, 210, 130);
+    const uint16_t tile_a    = QRGB565(14, 24, 21);
+    const uint16_t tile_b    = QRGB565(18, 30, 26);
+    const uint16_t head_c    = QRGB565(80, 255, 145);
+    const uint16_t body_a    = QRGB565(40, 200, 110);
+    const uint16_t body_b    = QRGB565(28, 165, 130);
+    const uint16_t apple_c   = QRGB565(255, 72, 92);
+    const uint16_t gold_c    = QRGB565(255, 214, 64);
+    const uint16_t text_c    = QRGB565(240, 252, 246);
+
+    g_api->color_clear(bg_col);
+    g_api->color_rect(0, 0, 240, 17, hud_bg, true);
+    g_api->color_line(0, 17, 239, 17, border_c);
+
+    char hud[36];
+    snprintf(hud, sizeof(hud), "PTS:%04d   HI:%04d   LEN:%d", s_score, s_high_score, s_length);
+    g_api->color_text(8, 5, hud, text_c, text_c, 0);
+
+    const int16_t cs = 9;
+    const int16_t ox = 12;
+    const int16_t oy = 21;
+    g_api->color_round_rect(ox - 2, oy - 2, GRID_W * cs + 4, GRID_H * cs + 4, 4, border_c, false);
+
+    for (int y = 0; y < GRID_H; y++) {
+        for (int x = 0; x < GRID_W; x++) {
+            uint16_t tc = ((x + y) & 1) ? tile_a : tile_b;
+            g_api->color_rect(ox + x * cs, oy + y * cs, cs, cs, tc, true);
+        }
+    }
+
+    // Apple Food + leaf highlight
+    int16_t fx = ox + s_food.x * cs + cs / 2;
+    int16_t fy = oy + s_food.y * cs + cs / 2;
+    g_api->color_circle(fx, fy, 4, apple_c, true);
+    g_api->color_pixel(fx + 1, fy - 3, head_c);
+
+    // Bonus Coin
+    if (s_bonus_active && (((int)(s_bonus_timer * 6.0f) % 2) == 0)) {
+        int16_t bfx = ox + s_bonus_food.x * cs + cs / 2;
+        int16_t bfy = oy + s_bonus_food.y * cs + cs / 2;
+        g_api->color_circle(bfx, bfy, 4, gold_c, true);
+    }
+
+    // Snake Head & Gradient Segments
+    for (int i = s_length - 1; i >= 0; i--) {
+        int16_t sx = ox + s_body[i].x * cs;
+        int16_t sy = oy + s_body[i].y * cs;
+        if (i == 0) {
+            g_api->color_round_rect(sx, sy, cs, cs, 3, head_c, true);
+            g_api->color_pixel(sx + 2, sy + 2, bg_col);
+            g_api->color_pixel(sx + cs - 3, sy + 2, bg_col);
+        } else {
+            uint16_t seg_c = (i % 2 == 0) ? body_a : body_b;
+            g_api->color_round_rect(sx + 1, sy + 1, cs - 2, cs - 2, 2, seg_c, true);
+        }
+    }
+
+    if (s_game_over || s_paused) {
+        g_api->color_round_rect(44, 42, 152, 50, 8, hud_bg, true);
+        g_api->color_round_rect(44, 42, 152, 50, 8, s_game_over ? apple_c : gold_c, false);
+        g_api->color_text(s_game_over ? 78 : 92, 50, s_game_over ? "GAME OVER" : "PAUSED", s_game_over ? apple_c : gold_c, hud_bg, 1);
+        g_api->color_text(74, 72, s_game_over ? "[OK] TO RESTART" : "[OK] TO RESUME", text_c, hud_bg, 0);
+    }
+
+    g_api->color_flush();
+}
+
 void snake_render(void) {
     if (!g_api) return;
+    if (snake_has_color()) {
+        snake_render_color();
+        return;
+    }
     g_api->clear_screen();
 
     // Top HUD Bar

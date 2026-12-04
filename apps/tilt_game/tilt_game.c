@@ -136,8 +136,46 @@ void tilt_game_update(float dt) {
     }
 }
 
+static bool tilt_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
 void tilt_game_render(void) {
     if (!g_api) return;
+
+    if (tilt_has_color()) {
+        const uint16_t bg_c     = QRGB565(10, 16, 30);
+        const uint16_t grid_c   = QRGB565(22, 34, 58);
+        const uint16_t frame_c  = QRGB565(0, 224, 255);
+        const uint16_t tgt_c    = QRGB565(72, 255, 156);
+        const uint16_t ball_c   = QRGB565(255, 196, 68);
+        const uint16_t hi_c     = QRGB565(255, 250, 220);
+        const uint16_t hud_bg   = QRGB565(18, 28, 52);
+
+        g_api->color_clear(bg_c);
+        for (int gx = 30; gx < 240; gx += 30) g_api->color_line((int16_t)gx, 2, (int16_t)gx, 132, grid_c);
+        for (int gy = 27; gy < 135; gy += 27) g_api->color_line(2, (int16_t)gy, 237, (int16_t)gy, grid_c);
+        g_api->color_round_rect(2, 2, 236, 131, 6, frame_c, false);
+
+        int16_t tx = (int16_t)(((int32_t)s_target_x * 236) / 128);
+        int16_t ty = (int16_t)(((int32_t)s_target_y * 131) / 64);
+        g_api->color_circle(tx, ty, 9, tgt_c, false);
+        g_api->color_round_rect(tx - 4, ty - 4, 9, 9, 2, tgt_c, true);
+
+        int16_t bx = (int16_t)((s_ball_x * 236.0f) / 128.0f);
+        int16_t by = (int16_t)((s_ball_y * 131.0f) / 64.0f);
+        g_api->color_circle(bx, by, 6, ball_c, true);
+        g_api->color_circle(bx - 2, by - 2, 2, hi_c, true);
+
+        char hud[24];
+        snprintf(hud, sizeof(hud), "PTS:%d", s_score);
+        g_api->color_round_rect(6, 5, 68, 16, 4, hud_bg, true);
+        g_api->color_round_rect(6, 5, 68, 16, 4, frame_c, false);
+        g_api->color_text(12, 9, hud, hi_c, hud_bg, 0);
+
+        g_api->color_flush();
+        return;
+    }
 
     g_api->clear_screen();
 

@@ -299,6 +299,99 @@ void DisplayManager::blitRgb332Frame(const uint8_t* pixels_rgb332, int16_t w, in
 #endif
 }
 
+void DisplayManager::qappColorClear(uint16_t color565) {
+#if QWATCH_M5STICKS3
+    s_ips_canvas.fillScreen(color565);
+    setIpsFullFrameReady(true);
+#else
+    (void)color565;
+#endif
+}
+
+void DisplayManager::qappColorPixel(int16_t x, int16_t y, uint16_t color565) {
+#if QWATCH_M5STICKS3
+    s_ips_canvas.drawPixel(x, y, color565);
+#else
+    (void)x; (void)y; (void)color565;
+#endif
+}
+
+void DisplayManager::qappColorLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color565) {
+#if QWATCH_M5STICKS3
+    s_ips_canvas.drawLine(x0, y0, x1, y1, color565);
+#else
+    (void)x0; (void)y0; (void)x1; (void)y1; (void)color565;
+#endif
+}
+
+void DisplayManager::qappColorRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565, bool fill) {
+#if QWATCH_M5STICKS3
+    if (fill) s_ips_canvas.fillRect(x, y, w, h, color565);
+    else      s_ips_canvas.drawRect(x, y, w, h, color565);
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)color565; (void)fill;
+#endif
+}
+
+void DisplayManager::qappColorRoundRect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color565, bool fill) {
+#if QWATCH_M5STICKS3
+    if (fill) s_ips_canvas.fillSmoothRoundRect(x, y, w, h, r, color565);
+    else      s_ips_canvas.drawRoundRect(x, y, w, h, r, color565);
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)r; (void)color565; (void)fill;
+#endif
+}
+
+void DisplayManager::qappColorCircle(int16_t x, int16_t y, int16_t r, uint16_t color565, bool fill) {
+#if QWATCH_M5STICKS3
+    if (fill) s_ips_canvas.fillCircle(x, y, r, color565);
+    else      s_ips_canvas.drawCircle(x, y, r, color565);
+#else
+    (void)x; (void)y; (void)r; (void)color565; (void)fill;
+#endif
+}
+
+void DisplayManager::qappColorTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color565, bool fill) {
+#if QWATCH_M5STICKS3
+    if (fill) s_ips_canvas.fillTriangle(x0, y0, x1, y1, x2, y2, color565);
+    else      s_ips_canvas.drawTriangle(x0, y0, x1, y1, x2, y2, color565);
+#else
+    (void)x0; (void)y0; (void)x1; (void)y1; (void)x2; (void)y2; (void)color565; (void)fill;
+#endif
+}
+
+void DisplayManager::qappColorText(int16_t x, int16_t y, const char* str, uint16_t fg565, uint16_t bg565, uint8_t size) {
+#if QWATCH_M5STICKS3
+    if (!str) return;
+    if (size == 0)      s_ips_canvas.setFont(&fonts::Font0);
+    else if (size == 1) s_ips_canvas.setFont(&fonts::Font2);
+    else                s_ips_canvas.setFont(&fonts::Font4);
+    s_ips_canvas.setTextSize(1);
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    if (bg565 != fg565) s_ips_canvas.setTextColor(fg565, bg565);
+    else                s_ips_canvas.setTextColor(fg565);
+    s_ips_canvas.drawString(str, x, y);
+#else
+    (void)x; (void)y; (void)str; (void)fg565; (void)bg565; (void)size;
+#endif
+}
+
+void DisplayManager::qappColorBitmapRgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* pixels_rgb565) {
+#if QWATCH_M5STICKS3
+    if (!pixels_rgb565 || w <= 0 || h <= 0) return;
+    s_ips_canvas.setSwapBytes(false);
+    s_ips_canvas.pushImage(x, y, w, h, pixels_rgb565);
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)pixels_rgb565;
+#endif
+}
+
+void DisplayManager::qappColorFlush() {
+#if QWATCH_M5STICKS3
+    setIpsFullFrameReady(true);
+#endif
+}
+
 void DisplayManager::drawColorBootFrame(int frame_idx, int total_frames) {
 #if QWATCH_M5STICKS3
     if (total_frames <= 0) total_frames = 24;

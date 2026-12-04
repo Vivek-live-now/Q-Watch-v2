@@ -400,6 +400,56 @@ static void live_exit_app(void) {
     qappLoader.requestExit();
 }
 
+static bool live_is_color_display(void) {
+    return displayManager.isIpsColorMode();
+}
+
+static void live_get_screen_size(int16_t* out_w, int16_t* out_h) {
+    bool col = displayManager.isIpsColorMode();
+    if (out_w) *out_w = col ? 240 : 128;
+    if (out_h) *out_h = col ? 135 : 64;
+}
+
+static void live_color_clear(uint16_t color565) {
+    displayManager.qappColorClear(color565);
+}
+
+static void live_color_pixel(int16_t x, int16_t y, uint16_t color565) {
+    displayManager.qappColorPixel(x, y, color565);
+}
+
+static void live_color_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color565) {
+    displayManager.qappColorLine(x0, y0, x1, y1, color565);
+}
+
+static void live_color_rect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565, bool fill) {
+    displayManager.qappColorRect(x, y, w, h, color565, fill);
+}
+
+static void live_color_round_rect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color565, bool fill) {
+    displayManager.qappColorRoundRect(x, y, w, h, r, color565, fill);
+}
+
+static void live_color_circle(int16_t x, int16_t y, int16_t r, uint16_t color565, bool fill) {
+    displayManager.qappColorCircle(x, y, r, color565, fill);
+}
+
+static void live_color_triangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color565, bool fill) {
+    displayManager.qappColorTriangle(x0, y0, x1, y1, x2, y2, color565, fill);
+}
+
+static void live_color_text(int16_t x, int16_t y, const char* str, uint16_t fg565, uint16_t bg565, uint8_t size) {
+    displayManager.qappColorText(x, y, str, fg565, bg565, size);
+}
+
+static void live_color_bitmap_rgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* pixels_rgb565) {
+    displayManager.qappColorBitmapRgb565(x, y, w, h, pixels_rgb565);
+}
+
+static void live_color_flush(void) {
+    displayManager.qappColorFlush();
+}
+
 #endif // ARDUINO
 
 #ifndef ARDUINO
@@ -455,6 +505,20 @@ void QAppLoader::initLiveApi() {
 
     s_live_qwatch_api.log_print = live_log_print;
     s_live_qwatch_api.exit_app = live_exit_app;
+
+    // v2 Color IPS Canvas callbacks
+    s_live_qwatch_api.is_color_display = live_is_color_display;
+    s_live_qwatch_api.get_screen_size = live_get_screen_size;
+    s_live_qwatch_api.color_clear = live_color_clear;
+    s_live_qwatch_api.color_pixel = live_color_pixel;
+    s_live_qwatch_api.color_line = live_color_line;
+    s_live_qwatch_api.color_rect = live_color_rect;
+    s_live_qwatch_api.color_round_rect = live_color_round_rect;
+    s_live_qwatch_api.color_circle = live_color_circle;
+    s_live_qwatch_api.color_triangle = live_color_triangle;
+    s_live_qwatch_api.color_text = live_color_text;
+    s_live_qwatch_api.color_bitmap_rgb565 = live_color_bitmap_rgb565;
+    s_live_qwatch_api.color_flush = live_color_flush;
 #else
     const QWatchAPI* mock = get_mock_qwatch_api();
     if (mock) {

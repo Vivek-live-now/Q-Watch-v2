@@ -111,15 +111,102 @@ void compass_hud_update(float dt) {
     while (s_smooth_heading >= 360.0f) s_smooth_heading -= 360.0f;
 }
 
+static bool compass_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+static void compass_hud_render_color(float eff_heading) {
+    const uint16_t bg_c     = QRGB565(8, 14, 28);
+    const uint16_t card_c   = QRGB565(16, 26, 50);
+    const uint16_t ring_c   = QRGB565(0, 224, 255);
+    const uint16_t dim_c    = QRGB565(56, 86, 128);
+    const uint16_t north_c  = QRGB565(255, 76, 108);
+    const uint16_t south_c  = QRGB565(198, 214, 236);
+    const uint16_t tgt_c    = QRGB565(255, 212, 68);
+    const uint16_t good_c   = QRGB565(88, 250, 152);
+    const uint16_t white_c  = QRGB565(242, 248, 255);
+
+    g_api->color_clear(bg_c);
+
+    const int16_t cx = 62, cy = 67, r = 50;
+    g_api->color_circle(cx, cy, r + 3, card_c, true);
+    g_api->color_circle(cx, cy, r, ring_c, false);
+    g_api->color_circle(cx, cy, 32, dim_c, false);
+    g_api->color_rect(cx - 2, cy - r - 2, 5, 7, tgt_c, true); // Lubber mark
+    g_api->color_line(cx, cy + r - 5, cx, cy + r, dim_c);
+    g_api->color_line(cx - r, cy, cx - r + 5, cy, dim_c);
+    g_api->color_line(cx + r - 5, cy, cx + r, cy, dim_c);
+
+    float rad_n = -(eff_heading + 90.0f) * DEG_TO_RAD;
+    float cos_n = cosf(rad_n), sin_n = sinf(rad_n);
+    float cos_p = -sin_n, sin_p = cos_n;
+
+    int16_t nx  = cx + (int16_t)roundf(cos_n * 42.0f);
+    int16_t ny  = cy + (int16_t)roundf(sin_n * 42.0f);
+    int16_t sx  = cx - (int16_t)roundf(cos_n * 32.0f);
+    int16_t sy  = cy - (int16_t)roundf(sin_n * 32.0f);
+    int16_t w1x = cx + (int16_t)roundf(cos_p * 7.0f);
+    int16_t w1y = cy + (int16_t)roundf(sin_p * 7.0f);
+    int16_t w2x = cx - (int16_t)roundf(cos_p * 7.0f);
+    int16_t w2y = cy - (int16_t)roundf(sin_p * 7.0f);
+
+    g_api->color_triangle(nx, ny, w1x, w1y, w2x, w2y, north_c, true);
+    g_api->color_triangle(sx, sy, w1x, w1y, w2x, w2y, south_c, true);
+    g_api->color_circle(cx, cy, 4, white_c, true);
+
+    if (s_target_locked) {
+        float rel_t = -(s_target_bearing - eff_heading + 90.0f) * DEG_TO_RAD;
+        int16_t tx = cx + (int16_t)roundf(cosf(rel_t) * (float)(r - 4));
+        int16_t ty = cy + (int16_t)roundf(sinf(rel_t) * (float)(r - 4));
+        g_api->color_circle(tx, ty, 4, tgt_c, true);
+    }
+
+    // Right Telemetry Card
+    g_api->color_round_rect(124, 10, 108, 114, 8, card_c, true);
+    g_api->color_round_rect(124, 10, 108, 114, 8, s_target_locked ? tgt_c : ring_c, false);
+
+    const char* card = get_cardinal(eff_heading);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%03.0f %s", eff_heading, card);
+    g_api->color_text(134, 18, buf, white_c, white_c, 1);
+
+    if (s_target_locked) {
+        float dev = eff_heading - s_target_bearing;
+        while (dev < -180.0f) dev += 360.0f;
+        while (dev > 180.0f)  dev -= 360.0f;
+        if (fabsf(dev) < 1.0f) snprintf(buf, sizeof(buf), "ON COURSE");
+        else if (dev > 0.0f)   snprintf(buf, sizeof(buf), "TURN R %.0f", dev);
+        else                   snprintf(buf, sizeof(buf), "TURN L %.0f", -dev);
+        g_api->color_text(134, 44, buf, tgt_c, tgt_c, 0);
+        snprintf(buf, sizeof(buf), "TGT: %03.0f DEG", s_target_bearing);
+        g_api->color_text(134, 62, buf, white_c, white_c, 0);
+    } else {
+        snprintf(buf, sizeof(buf), "MAG: %.0f uT", s_mag_field);
+        g_api->color_text(134, 44, buf, ring_c, ring_c, 0);
+        g_api->color_text(134, 62, "HOLD: OFF", south_c, south_c, 0);
+    }
+
+    g_api->color_text(134, 82, s_mag_calibrated ? "CAL: READY" : "CAL: NEEDED", s_mag_calibrated ? good_c : tgt_c, card_c, 0);
+    snprintf(buf, sizeof(buf), "DEC: %+d DEG", s_declination);
+    g_api->color_text(134, 102, buf, south_c, south_c, 0);
+
+    g_api->color_flush();
+}
+
 void compass_hud_render(void) {
     if (!g_api) return;
-
-    g_api->clear_screen();
 
     // Compute effective heading adjusted for user-set declination
     float eff_heading = s_smooth_heading + (float)s_declination;
     while (eff_heading < 0.0f)   eff_heading += 360.0f;
     while (eff_heading >= 360.0f) eff_heading -= 360.0f;
+
+    if (compass_has_color()) {
+        compass_hud_render_color(eff_heading);
+        return;
+    }
+
+    g_api->clear_screen();
 
     // Dial geometry (centered on left side of 128x64 display)
     const int16_t cx = 34;

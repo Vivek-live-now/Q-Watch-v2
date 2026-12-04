@@ -581,8 +581,111 @@ void pacman_update(float dt) {
     }
 }
 
+static bool pacman_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+static void pacman_render_color(void) {
+    const uint16_t bg_c      = QRGB565(6, 8, 20);
+    const uint16_t hud_bg    = QRGB565(14, 18, 40);
+    const uint16_t wall_c    = QRGB565(42, 98, 255);
+    const uint16_t wall_hi   = QRGB565(96, 156, 255);
+    const uint16_t dot_c     = QRGB565(255, 224, 184);
+    const uint16_t pac_c     = QRGB565(255, 228, 48);
+    const uint16_t blinky_c  = QRGB565(255, 64, 82);
+    const uint16_t pinky_c   = QRGB565(255, 148, 214);
+    const uint16_t scare_c   = QRGB565(64, 130, 255);
+    const uint16_t white_c   = QRGB565(255, 255, 255);
+
+    g_api->color_clear(bg_c);
+    g_api->color_rect(0, 0, 240, 17, hud_bg, true);
+    g_api->color_line(0, 17, 239, 17, wall_c);
+
+    char hud[32];
+    snprintf(hud, sizeof(hud), "P1:%04d   HI:%04d", s_score, s_high_score);
+    g_api->color_text(8, 5, hud, white_c, white_c, 0);
+
+    for (int l = 0; l < s_lives; l++) {
+        int16_t lx = (int16_t)(224 - l * 13);
+        g_api->color_circle(lx, 8, 4, pac_c, true);
+        g_api->color_triangle(lx, 8, lx - 5, 5, lx - 5, 11, hud_bg, true);
+    }
+
+    const int16_t cs = 12;
+    const int16_t ox = 6;
+    const int16_t oy = 21;
+    bool pellet_flash = (((int)(s_flash_timer * 4.0f)) % 2 == 0);
+
+    for (int r = 0; r < MAZE_ROWS; r++) {
+        for (int c = 0; c < MAZE_COLS; c++) {
+            int16_t px = (int16_t)(ox + c * cs);
+            int16_t py = (int16_t)(oy + r * cs);
+            uint8_t tile = s_maze[r][c];
+            if (tile == 1) {
+                g_api->color_round_rect(px + 1, py + 1, cs - 2, cs - 2, 2, wall_c, false);
+                g_api->color_pixel(px + 2, py + 2, wall_hi);
+            } else if (tile == 0) {
+                g_api->color_circle(px + cs / 2, py + cs / 2, 1, dot_c, true);
+            } else if (tile == 2) {
+                g_api->color_circle(px + cs / 2, py + cs / 2, pellet_flash ? 4 : 2, dot_c, true);
+            }
+        }
+    }
+
+    // Pac-Man
+    int16_t pcx = ox + (int16_t)(s_pacman.x * (float)cs) + cs / 2;
+    int16_t pcy = oy + (int16_t)(s_pacman.y * (float)cs) + cs / 2;
+    if (s_death_timer > 0.0f) {
+        int pr = (int)(s_death_timer * 3.5f);
+        if (pr > 5) pr = 5;
+        if (pr > 0) g_api->color_circle(pcx, pcy, (int16_t)pr, pac_c, true);
+    } else {
+        g_api->color_circle(pcx, pcy, 5, pac_c, true);
+        if (s_pacman.mouth_anim == 1 || s_pacman.mouth_anim == 2) {
+            int m = (s_pacman.mouth_anim == 2) ? 4 : 2;
+            if (s_pacman.dir == PAC_DIR_RIGHT)      g_api->color_triangle(pcx, pcy, pcx + 6, pcy - m, pcx + 6, pcy + m, bg_c, true);
+            else if (s_pacman.dir == PAC_DIR_LEFT)  g_api->color_triangle(pcx, pcy, pcx - 6, pcy - m, pcx - 6, pcy + m, bg_c, true);
+            else if (s_pacman.dir == PAC_DIR_UP)    g_api->color_triangle(pcx, pcy, pcx - m, pcy - 6, pcx + m, pcy - 6, bg_c, true);
+            else if (s_pacman.dir == PAC_DIR_DOWN)  g_api->color_triangle(pcx, pcy, pcx - m, pcy + 6, pcx + m, pcy + 6, bg_c, true);
+        }
+    }
+
+    // Ghosts (Blinky & Pinky)
+    GhostEntity* ghosts[2] = { &s_blinky, &s_pinky };
+    for (int g = 0; g < 2; g++) {
+        int16_t gx = ox + (int16_t)(ghosts[g]->x * (float)cs) + cs / 2;
+        int16_t gy = oy + (int16_t)(ghosts[g]->y * (float)cs) + cs / 2;
+        uint16_t gc = (g == 0) ? blinky_c : pinky_c;
+        if (ghosts[g]->frightened) {
+            bool flash = (s_frightened_timer < 2.0f) && (((int)(s_flash_timer * 6.0f)) % 2 == 0);
+            gc = flash ? white_c : scare_c;
+        }
+        g_api->color_circle(gx, gy - 1, 5, gc, true);
+        g_api->color_rect(gx - 5, gy - 1, 11, 5, gc, true);
+        g_api->color_circle(gx - 2, gy - 1, 1, white_c, true);
+        g_api->color_circle(gx + 2, gy - 1, 1, white_c, true);
+    }
+
+    if (s_intro_timer > 0.0f || s_game_over || s_level_clear) {
+        uint16_t bc = s_game_over ? blinky_c : pac_c;
+        const char* title = (s_intro_timer > 0.0f) ? "READY!" : (s_game_over ? "GAME OVER" : "MAZE CLEARED!");
+        g_api->color_round_rect(42, 46, 156, 44, 8, hud_bg, true);
+        g_api->color_round_rect(42, 46, 156, 44, 8, bc, false);
+        g_api->color_text(s_intro_timer > 0.0f ? 88 : 66, 54, title, bc, hud_bg, 1);
+        if (s_game_over || s_level_clear) {
+            g_api->color_text(68, 74, s_game_over ? "[OK] TO RESTART" : "[OK] NEXT LEVEL", white_c, hud_bg, 0);
+        }
+    }
+
+    g_api->color_flush();
+}
+
 void pacman_render(void) {
     if (!g_api) return;
+    if (pacman_has_color()) {
+        pacman_render_color();
+        return;
+    }
     g_api->clear_screen();
 
     // Top Status HUD

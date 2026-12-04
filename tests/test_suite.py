@@ -180,7 +180,9 @@ def test_qapp_abi_and_system():
         content = f.read()
 
     assert "QAPP_MAGIC 0x51415050U" in content, "QAPP_MAGIC mismatch"
-    assert "QAPP_API_VERSION 1U" in content, "QAPP_API_VERSION mismatch"
+    assert "QAPP_API_VERSION 2U" in content, "QAPP_API_VERSION mismatch"
+    assert "QAPP_MIN_COMPAT_VERSION 1U" in content, "QAPP_MIN_COMPAT_VERSION mismatch"
+    assert "QAPP_CAP_COLOR_GFX" in content, "QAPP_CAP_COLOR_GFX missing"
     assert "QAPP_CAP_ALL" in content, "QAPP_CAP_ALL missing"
     print("  [PASS] qwatch_api.h ABI constants (magic, version, caps) verified.")
 

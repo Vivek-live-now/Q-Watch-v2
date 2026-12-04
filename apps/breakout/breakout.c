@@ -250,8 +250,80 @@ void breakout_update(float dt) {
     }
 }
 
+static bool breakout_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+static void breakout_render_color(void) {
+    const uint16_t bg_c     = QRGB565(10, 14, 30);
+    const uint16_t hud_bg   = QRGB565(18, 24, 50);
+    const uint16_t frame_c  = QRGB565(96, 156, 255);
+    const uint16_t paddle_c = QRGB565(0, 238, 255);
+    const uint16_t ball_c   = QRGB565(255, 224, 96);
+    const uint16_t text_c   = QRGB565(240, 248, 255);
+    const uint16_t life_c   = QRGB565(255, 84, 118);
+    static const uint16_t ROW_COLS[5] = {
+        QRGB565(255, 86, 116),
+        QRGB565(255, 162, 68),
+        QRGB565(255, 220, 74),
+        QRGB565(92, 238, 148),
+        QRGB565(96, 206, 255)
+    };
+
+    g_api->color_clear(bg_c);
+    g_api->color_rect(0, 0, 240, 18, hud_bg, true);
+    g_api->color_line(0, 18, 239, 18, frame_c);
+
+    char hud[32];
+    snprintf(hud, sizeof(hud), "%04d  HI:%04d", s_score, s_high_score);
+    g_api->color_text(8, 5, hud, text_c, text_c, 0);
+    for (int l = 0; l < s_lives; l++) {
+        g_api->color_circle(224 - l * 12, 9, 4, life_c, true);
+    }
+
+    g_api->color_round_rect(6, 20, 228, 112, 4, frame_c, false);
+
+    // Bricks (scale 8 cols inside 8..232)
+    for (int r = 0; r < BRICK_ROWS; r++) {
+        uint16_t rc = ROW_COLS[r % 5];
+        for (int c = 0; c < BRICK_COLS; c++) {
+            if (!s_bricks[r][c].alive) continue;
+            int16_t bx = (int16_t)(12 + c * 27);
+            int16_t by = (int16_t)(26 + r * 10);
+            g_api->color_round_rect(bx, by, 24, 8, 2, rc, true);
+        }
+    }
+
+    // Paddle & Ball (map x: 0..128 -> 8..232, y: 10..64 -> 22..130)
+    int16_t px = (int16_t)(8.0f + s_paddle_x * 1.75f);
+    int16_t pw = (int16_t)(s_paddle_w * 1.75f);
+    g_api->color_round_rect(px, 116, pw, 6, 3, paddle_c, true);
+
+    int16_t bx = (int16_t)(8.0f + s_ball_x * 1.75f);
+    int16_t by = (int16_t)(22.0f + (s_ball_y - 10.0f) * 2.0f);
+    g_api->color_circle(bx, by, 3, ball_c, true);
+
+    if (!s_ball_launched && !s_game_over && !s_level_clear) {
+        g_api->color_round_rect(54, 88, 132, 20, 6, hud_bg, true);
+        g_api->color_round_rect(54, 88, 132, 20, 6, paddle_c, false);
+        g_api->color_text(74, 94, "[OK] TO SERVE", text_c, hud_bg, 0);
+    } else if (s_game_over || s_level_clear) {
+        uint16_t oc = s_game_over ? life_c : ROW_COLS[3];
+        g_api->color_round_rect(42, 44, 156, 48, 8, hud_bg, true);
+        g_api->color_round_rect(42, 44, 156, 48, 8, oc, false);
+        g_api->color_text(s_game_over ? 76 : 58, 52, s_game_over ? "GAME OVER" : "STAGE CLEAR!", oc, hud_bg, 1);
+        g_api->color_text(68, 72, s_game_over ? "[OK] TO RESTART" : "[OK] NEXT ROUND", text_c, hud_bg, 0);
+    }
+
+    g_api->color_flush();
+}
+
 void breakout_render(void) {
     if (!g_api) return;
+    if (breakout_has_color()) {
+        breakout_render_color();
+        return;
+    }
     g_api->clear_screen();
 
     // Top HUD

@@ -279,8 +279,101 @@ static void draw_f1_car(int16_t x, int16_t y, bool is_player) {
     g_api->draw_line(x - 3, y + 4, x + 3, y + 4, 1);
 }
 
+static bool f1_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+#define F1_X(x) ((int16_t)(((int32_t)(x) * 15) / 8))
+#define F1_Y(y) ((int16_t)(6 + ((int32_t)(y) * 2)))
+
+static void draw_f1_car_color(int16_t x, int16_t y, bool is_player) {
+    int16_t cx = F1_X(x);
+    int16_t cy = F1_Y(y);
+    uint16_t body  = is_player ? QRGB565(255, 60, 76) : QRGB565(64, 178, 255);
+    uint16_t wing  = is_player ? QRGB565(255, 224, 96) : QRGB565(220, 236, 255);
+    uint16_t tire  = QRGB565(12, 12, 16);
+    uint16_t glass = is_player ? QRGB565(0, 238, 255) : QRGB565(255, 190, 64);
+
+    // Front & rear wings + center cockpit fuselage
+    g_api->color_round_rect(cx - 5, cy - 10, 10, 20, 3, body, true);
+    g_api->color_rect(cx - 7, cy - 8, 14, 3, wing, true);
+    g_api->color_rect(cx - 7, cy + 5, 14, 3, wing, true);
+    // 4 wheels
+    g_api->color_rect(cx - 8, cy - 6, 3, 5, tire, true);
+    g_api->color_rect(cx + 5, cy - 6, 3, 5, tire, true);
+    g_api->color_rect(cx - 8, cy + 1, 3, 5, tire, true);
+    g_api->color_rect(cx + 5, cy + 1, 3, 5, tire, true);
+    g_api->color_rect(cx - 2, cy - 3, 4, 6, glass, true);
+    if (is_player && s_boost) {
+        g_api->color_triangle(cx - 3, cy + 10, cx, cy + 17, cx + 3, cy + 10, glass, true);
+    }
+}
+
+static void f1_race_render_color(void) {
+    const uint16_t grass_c  = QRGB565(20, 88, 42);
+    const uint16_t road_c   = QRGB565(36, 40, 48);
+    const uint16_t hud_bg   = QRGB565(14, 18, 34);
+    const uint16_t red_c    = QRGB565(255, 72, 92);
+    const uint16_t white_c  = QRGB565(242, 246, 252);
+    const uint16_t lane_c   = QRGB565(200, 210, 224);
+    const uint16_t gold_c   = QRGB565(255, 220, 80);
+
+    int16_t lc = F1_X((int16_t)(32 + s_curve));
+    int16_t rc = F1_X((int16_t)(96 + s_curve));
+
+    g_api->color_clear(grass_c);
+    if (rc > lc) {
+        g_api->color_rect(lc, 18, rc - lc, 117, road_c, true);
+    }
+
+    // F1 Alternating red/white rumble curbs
+    for (int seg = 0; seg < 12; seg++) {
+        int16_t sy = (int16_t)(18 + seg * 10 + ((int)s_road_scroll % 10));
+        uint16_t cc = (seg & 1) ? white_c : red_c;
+        g_api->color_rect(lc - 4, sy, 4, 9, cc, true);
+        g_api->color_rect(rc, sy, 4, 9, cc, true);
+    }
+
+    // Dashed lane dividers
+    int16_t lane1 = lc + (rc - lc) / 3;
+    int16_t lane2 = lc + ((rc - lc) * 2) / 3;
+    for (int y = 10; y < 64; y += 8) {
+        int16_t dy = F1_Y(y + (int16_t)s_road_scroll);
+        if (dy >= 20 && dy < 128) {
+            g_api->color_rect(lane1, dy, 2, 7, lane_c, true);
+            g_api->color_rect(lane2, dy, 2, 7, lane_c, true);
+        }
+    }
+
+    for (int i = 0; i < MAX_ENEMY_CARS; i++) {
+        if (s_enemies[i].active && s_enemies[i].y >= 8.0f && s_enemies[i].y <= 62.0f) {
+            draw_f1_car_color((int16_t)s_enemies[i].x, (int16_t)s_enemies[i].y, false);
+        }
+    }
+    draw_f1_car_color((int16_t)s_player_x, (int16_t)s_player_y, true);
+
+    g_api->color_rect(0, 0, 240, 18, hud_bg, true);
+    g_api->color_line(0, 18, 239, 18, gold_c);
+    char hud[40];
+    snprintf(hud, sizeof(hud), "%03d KM/H   %04d   HI:%04d", (int)s_speed, s_score, s_high_score);
+    g_api->color_text(8, 5, hud, white_c, white_c, 0);
+
+    if (s_game_over) {
+        g_api->color_round_rect(42, 44, 156, 48, 8, hud_bg, true);
+        g_api->color_round_rect(42, 44, 156, 48, 8, red_c, false);
+        g_api->color_text(78, 52, "CRASHED!", red_c, hud_bg, 1);
+        g_api->color_text(68, 72, "[OK] TO RESTART", white_c, hud_bg, 0);
+    }
+
+    g_api->color_flush();
+}
+
 void f1_race_render(void) {
     if (!g_api) return;
+    if (f1_has_color()) {
+        f1_race_render_color();
+        return;
+    }
     g_api->clear_screen();
 
     // Top HUD Bar: Score, Speed, HI

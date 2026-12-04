@@ -1371,6 +1371,95 @@ static void test_bounce_dynamic_execution(void) {
     remove(test_path);
 }
 
+static void test_v2_color_gfx_abi_and_compat(void) {
+    printf("\n=== 12. QWatchAPI v2 Color IPS ABI & v1 Compatibility ===\n");
+    const QWatchAPI* api = get_mock_qwatch_api();
+    assert(api != NULL);
+    assert(api->api_version >= 2U);
+    assert((api->supported_caps & QAPP_CAP_COLOR_GFX) != 0);
+    assert(api->is_color_display != NULL);
+    assert(api->get_screen_size != NULL);
+    assert(api->color_clear != NULL);
+    assert(api->color_round_rect != NULL);
+    assert(api->color_triangle != NULL);
+    assert(api->color_text != NULL);
+    assert(api->color_bitmap_rgb565 != NULL);
+    assert(api->color_flush != NULL);
+
+    mock_reset_state();
+    mock_set_color_display(true);
+    assert(api->is_color_display() == true);
+    int16_t w = 0, h = 0;
+    api->get_screen_size(&w, &h);
+    assert(w == 240 && h == 135);
+
+    uint16_t bg = QRGB565(16, 24, 48);
+    uint16_t cyan = QRGB565(0, 238, 255);
+    api->color_clear(bg);
+    api->color_rect(10, 10, 20, 10, cyan, true);
+    api->color_flush();
+
+    const uint16_t* cfb = mock_get_color_buffer();
+    assert(cfb[0] == bg);
+    assert(cfb[10 * 240 + 10] == cyan);
+    assert(mock_get_color_flush_count() == 1);
+
+    // Classic 1-bit fallback mode preserves 128x64 geometry
+    mock_set_color_display(false);
+    assert(api->is_color_display() == false);
+    api->get_screen_size(&w, &h);
+    assert(w == 128 && h == 64);
+
+    // Verify v1 app header still passes validation under v2 loader
+    QAppFileHeader v1_hdr;
+    memset(&v1_hdr, 0, sizeof(v1_hdr));
+    v1_hdr.magic = QAPP_MAGIC;
+    v1_hdr.api_version = 1U;
+    v1_hdr.required_caps = (QAPP_CAP_DISPLAY | QAPP_CAP_BUTTONS);
+    v1_hdr.code_offset = sizeof(QAppFileHeader);
+    v1_hdr.code_size = 32;
+    v1_hdr.entry_offset = 0;
+    assert(QAppLoader::validateFileHeader(v1_hdr, sizeof(QAppFileHeader) + 64) == QAPP_OK);
+
+    mock_set_color_display(true);
+
+    // Exercise all 10 built-in .qapp renderers in 240x135 Color IPS mode
+    typedef const QAppHeader* (*HeaderFn)(void);
+    HeaderFn apps[10] = {
+        get_snake_header, get_breakout_header, get_pacman_header,
+        get_space_impact_header, get_invaders_header, get_f1_race_header,
+        get_tilt_game_header, get_bounce_header, get_dice_header,
+        get_compass_hud_header
+    };
+    for (int a = 0; a < 10; a++) {
+        mock_reset_state();
+        mock_set_color_display(true);
+        const QAppHeader* hdr = apps[a]();
+        assert(hdr != NULL && hdr->init != NULL && hdr->render != NULL && hdr->teardown != NULL);
+        assert(hdr->init(api) == QAPP_OK);
+        if (hdr->update) hdr->update(0.016f);
+        int cf_before = mock_get_color_flush_count();
+        hdr->render();
+        assert(mock_get_color_flush_count() == cf_before + 1);
+        // Count unique colors rendered across 240x135 canvas (>= 3 colors confirms non-monochrome)
+        uint16_t seen[4] = {0, 0, 0, 0};
+        int unique = 0;
+        for (int p = 0; p < 240 * 135 && unique < 4; p++) {
+            uint16_t c = cfb[p];
+            bool found = false;
+            for (int u = 0; u < unique; u++) {
+                if (seen[u] == c) { found = true; break; }
+            }
+            if (!found) seen[unique++] = c;
+        }
+        assert(unique >= 3);
+        hdr->teardown();
+    }
+
+    mock_reset_state();
+    printf("  [PASS] QWatchAPI v2 240x135 RGB565 (all 10 Q-Apps multi-color), 128x64 fallback & v1 compat verified.\n");
+}
+
 int main(void) {
     printf("====================================================\n");
     printf("   MICRO-ELF RELOCATABLE Q-APP DYNAMIC TEST HARNESS  \n");
@@ -1443,6 +1532,10 @@ int main(void) {
     printf("Running test_fault_injection...\n");
     fflush(stdout);
     test_fault_injection();
+
+    printf("Running test_v2_color_gfx_abi_and_compat...\n");
+    fflush(stdout);
+    test_v2_color_gfx_abi_and_compat();
 
     printf("\n====================================================\n");
     printf(" >>> ALL RELOCATABLE LOADER & POC TESTS PASSED <<<   \n");

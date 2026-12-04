@@ -61,6 +61,18 @@ public:
     bool isIpsColorMode() const;
     bool isCarouselAnimating() const;
 
+    // QApp v2 240x135 RGB565 Canvas Dispatch Primitives
+    void qappColorClear(uint16_t color565);
+    void qappColorPixel(int16_t x, int16_t y, uint16_t color565);
+    void qappColorLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color565);
+    void qappColorRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565, bool fill);
+    void qappColorRoundRect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color565, bool fill);
+    void qappColorCircle(int16_t x, int16_t y, int16_t r, uint16_t color565, bool fill);
+    void qappColorTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color565, bool fill);
+    void qappColorText(int16_t x, int16_t y, const char* str, uint16_t fg565, uint16_t bg565, uint8_t size);
+    void qappColorBitmapRgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* pixels_rgb565);
+    void qappColorFlush();
+
 private:
     void drawAppHome();
     void drawHomeDigital();

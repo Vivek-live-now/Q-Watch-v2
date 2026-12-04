@@ -318,8 +318,122 @@ static void draw_coin_face(int16_t cx, int16_t cy, int val, bool rolling, uint8_
     }
 }
 
+static bool dice_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+static void draw_d6_face_color(int16_t cx, int16_t cy, int val, int16_t sz) {
+    int16_t half = sz / 2;
+    int16_t step = (sz * 3) / 10;
+    const uint16_t ivory_c = QRGB565(250, 245, 232);
+    const uint16_t edge_c  = QRGB565(180, 168, 146);
+    const uint16_t pip_c   = (val == 1) ? QRGB565(228, 46, 68) : QRGB565(24, 30, 52);
+    int16_t pr = (sz >= 36) ? 4 : 3;
+
+    g_api->color_round_rect(cx - half, cy - half, sz, sz, 6, ivory_c, true);
+    g_api->color_round_rect(cx - half, cy - half, sz, sz, 6, edge_c, false);
+
+    if (val == 1 || val == 3 || val == 5) g_api->color_circle(cx, cy, pr, pip_c, true);
+    if (val >= 2) {
+        g_api->color_circle(cx - step, cy - step, pr, pip_c, true);
+        g_api->color_circle(cx + step, cy + step, pr, pip_c, true);
+    }
+    if (val >= 4) {
+        g_api->color_circle(cx + step, cy - step, pr, pip_c, true);
+        g_api->color_circle(cx - step, cy + step, pr, pip_c, true);
+    }
+    if (val == 6) {
+        g_api->color_circle(cx - step, cy, pr, pip_c, true);
+        g_api->color_circle(cx + step, cy, pr, pip_c, true);
+    }
+}
+
+static void dice_render_color(void) {
+    const uint16_t felt_c   = QRGB565(14, 48, 38);
+    const uint16_t top_c    = QRGB565(22, 72, 56);
+    const uint16_t gold_c   = QRGB565(255, 214, 72);
+    const uint16_t cyan_c   = QRGB565(0, 232, 255);
+    const uint16_t crit_c   = QRGB565(96, 255, 148);
+    const uint16_t alert_c  = QRGB565(255, 86, 112);
+    const uint16_t white_c  = QRGB565(245, 250, 252);
+
+    g_api->color_clear(felt_c);
+    g_api->color_rect(0, 0, 240, 21, top_c, true);
+    g_api->color_line(0, 21, 239, 21, gold_c);
+
+    char mode_str[32];
+    snprintf(mode_str, sizeof(mode_str), "DICE: %s", s_mode_names[s_mode]);
+    g_api->color_text(8, 5, mode_str, gold_c, gold_c, 0);
+    g_api->color_text(162, 5, s_is_rolling ? "ROLLING..." : "[OK] ROLL", cyan_c, cyan_c, 0);
+
+    const int16_t cx = 120;
+    const int16_t cy = 68;
+    if (s_mode == DICE_MODE_D6) {
+        draw_d6_face_color(cx, cy, s_current_value, 48);
+    } else if (s_mode == DICE_MODE_COIN) {
+        int16_t rx = (s_is_rolling && (s_coin_frame & 1)) ? 14 : 28;
+        if (s_is_rolling && s_coin_frame == 2) {
+            g_api->color_rect(cx - 2, cy - 28, 4, 56, gold_c, true);
+        } else {
+            g_api->color_circle(cx, cy, rx, gold_c, true);
+            g_api->color_circle(cx, cy, rx - 4, top_c, false);
+            if (!s_is_rolling) {
+                g_api->color_text(cx - 5, cy - 8, (s_current_value == 0) ? "H" : "T", felt_c, gold_c, 1);
+                g_api->color_text(cx - 18, cy + 32, (s_current_value == 0) ? "HEADS" : "TAILS", gold_c, gold_c, 0);
+            }
+        }
+    } else if (s_mode == DICE_MODE_2D6) {
+        draw_d6_face_color(cx - 34, cy - 4, s_die1, 42);
+        draw_d6_face_color(cx + 34, cy - 4, s_die2, 42);
+        char sum_str[16];
+        snprintf(sum_str, sizeof(sum_str), "TOTAL: %d", s_current_value);
+        g_api->color_text(cx - 34, cy + 26, sum_str, gold_c, gold_c, 1);
+    } else if (s_mode == DICE_MODE_3D6) {
+        draw_d6_face_color(cx - 56, cy - 6, s_die1, 34);
+        draw_d6_face_color(cx,      cy - 6, s_die2, 34);
+        draw_d6_face_color(cx + 56, cy - 6, s_die3, 34);
+        char sum_str[16];
+        snprintf(sum_str, sizeof(sum_str), "SUM: %d", s_current_value);
+        g_api->color_text(cx - 28, cy + 22, sum_str, gold_c, gold_c, 1);
+    } else {
+        // Polyhedral D4/D8/D12/D20/D100 Gem Frame
+        g_api->color_triangle(cx, cy - 34, cx + 44, cy, cx - 44, cy, top_c, true);
+        g_api->color_triangle(cx, cy + 34, cx + 44, cy, cx - 44, cy, top_c, true);
+        g_api->color_line(cx, cy - 34, cx + 44, cy, cyan_c);
+        g_api->color_line(cx + 44, cy, cx, cy + 34, cyan_c);
+        g_api->color_line(cx, cy + 34, cx - 44, cy, cyan_c);
+        g_api->color_line(cx - 44, cy, cx, cy - 34, cyan_c);
+        char vbuf[16];
+        snprintf(vbuf, sizeof(vbuf), "%d", s_current_value);
+        int16_t ox = (s_current_value >= 100) ? 18 : ((s_current_value >= 10) ? 12 : 6);
+        g_api->color_text(cx - ox, cy - 11, vbuf, white_c, top_c, 2);
+        if (s_mode == DICE_MODE_D20 && !s_is_rolling) {
+            if (s_current_value == 20) g_api->color_text(cx - 28, cy + 36, "* CRIT! *", crit_c, crit_c, 0);
+            else if (s_current_value == 1) g_api->color_text(cx - 32, cy + 36, "! FUMBLE !", alert_c, alert_c, 0);
+        }
+    }
+
+    // Bottom History Strip
+    g_api->color_rect(0, 114, 240, 21, top_c, true);
+    char hist_str[44] = "HIST:";
+    for (int i = 0; i < HISTORY_LEN; i++) {
+        int idx = (s_hist_head - 1 - i + HISTORY_LEN) % HISTORY_LEN;
+        if (s_history[idx] > 0) {
+            char item[10];
+            snprintf(item, sizeof(item), " %d", s_history[idx]);
+            strncat(hist_str, item, sizeof(hist_str) - strlen(hist_str) - 1);
+        }
+    }
+    g_api->color_text(8, 120, hist_str, white_c, white_c, 0);
+    g_api->color_flush();
+}
+
 void dice_render(void) {
     if (!g_api) return;
+    if (dice_has_color()) {
+        dice_render_color();
+        return;
+    }
     g_api->clear_screen();
 
     // 1. Top HUD Mode Bar

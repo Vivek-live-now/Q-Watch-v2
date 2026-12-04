@@ -22,6 +22,12 @@ bool mock_is_exit_requested(void);
 bool mock_is_health_sensor_enabled(void);
 int mock_get_flush_count(void);
 
+// v2 Color IPS Simulation Helpers (240x135 RGB565)
+void mock_set_color_display(bool enabled);
+bool mock_is_color_display(void);
+const uint16_t* mock_get_color_buffer(void);
+int mock_get_color_flush_count(void);
+
 #ifdef __cplusplus
 }
 #endif

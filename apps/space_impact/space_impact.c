@@ -575,8 +575,129 @@ void space_impact_update(float dt) {
     }
 }
 
+static bool si_has_color(void) {
+    return (g_api && g_api->api_version >= 2U && g_api->is_color_display && g_api->is_color_display() && g_api->color_clear);
+}
+
+#define SI_X(x) ((int16_t)(((float)(x) * 238.0f) / 127.0f))
+#define SI_Y(y) ((int16_t)(20.0f + ((float)(y) - 9.0f) * 2.05f))
+
+static void space_impact_render_color(void) {
+    const uint16_t space_c  = QRGB565(6, 10, 24);
+    const uint16_t hud_bg   = QRGB565(14, 20, 42);
+    const uint16_t cyan_c   = QRGB565(0, 238, 255);
+    const uint16_t lime_c   = QRGB565(96, 255, 148);
+    const uint16_t orange_c = QRGB565(255, 168, 52);
+    const uint16_t red_c    = QRGB565(255, 76, 108);
+    const uint16_t mag_c    = QRGB565(235, 102, 255);
+    const uint16_t gold_c   = QRGB565(255, 224, 92);
+    const uint16_t white_c  = QRGB565(240, 248, 255);
+
+    g_api->color_clear(space_c);
+
+    for (int i = 0; i < MAX_STARS; i++) {
+        uint16_t sc = (i % 3 == 0) ? white_c : ((i % 3 == 1) ? cyan_c : gold_c);
+        g_api->color_pixel(SI_X(s_stars[i].x), (int16_t)(20 + ((int)s_stars[i].y * 112) / 64), sc);
+    }
+
+    g_api->color_rect(0, 0, 240, 18, hud_bg, true);
+    g_api->color_line(0, 18, 239, 18, cyan_c);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "SC:%d", s_score);
+    g_api->color_text(6, 5, buf, white_c, white_c, 0);
+
+    for (int l = 0; l < s_lives; l++) {
+        int16_t lx = (int16_t)(82 + l * 13);
+        g_api->color_triangle(lx, 5, lx + 8, 9, lx, 13, lime_c, true);
+    }
+    snprintf(buf, sizeof(buf), "B:%d", s_bombs);
+    g_api->color_text(136, 5, buf, orange_c, orange_c, 0);
+
+    for (int i = 0; i < MAX_PLAYER_LASERS; i++) {
+        if (s_lasers[i].active) {
+            int16_t lx = SI_X(s_lasers[i].x);
+            int16_t ly = SI_Y(s_lasers[i].y);
+            g_api->color_rect(lx, ly - 1, 7, 2, cyan_c, true);
+        }
+    }
+    for (int i = 0; i < MAX_PLAYER_MISSILES; i++) {
+        if (s_missiles[i].active) {
+            int16_t mx = SI_X(s_missiles[i].x);
+            int16_t my = SI_Y(s_missiles[i].y);
+            g_api->color_round_rect(mx, my - 2, 10, 5, 2, orange_c, true);
+        }
+    }
+
+    bool draw_ship = true;
+    if (s_invincible_timer > 0.0f) {
+        draw_ship = (((int)(s_invincible_timer * 15.0f)) % 2 == 0);
+    }
+    if (draw_ship && s_state != SI_STATE_GAME_OVER) {
+        int16_t px = SI_X(s_player_x);
+        int16_t py = SI_Y(s_player_y);
+        g_api->color_triangle(px - 12, py - 2, px - 18, py, px - 12, py + 2, orange_c, true);
+        g_api->color_triangle(px - 10, py - 7, px + 9, py, px - 10, py + 7, cyan_c, true);
+        g_api->color_triangle(px - 4, py - 3, px + 5, py, px - 4, py + 3, white_c, true);
+    }
+
+    for (int i = 0; i < MAX_ENEMIES; i++) {
+        if (!s_enemies[i].active) continue;
+        int16_t ex = SI_X(s_enemies[i].x);
+        int16_t ey = SI_Y(s_enemies[i].y);
+        if (s_enemies[i].type == ENEMY_DRONE) {
+            g_api->color_triangle(ex + 6, ey - 6, ex - 6, ey, ex + 6, ey + 6, red_c, true);
+        } else if (s_enemies[i].type == ENEMY_WAVE) {
+            g_api->color_round_rect(ex - 7, ey - 4, 14, 9, 3, mag_c, true);
+            g_api->color_line(ex - 9, ey, ex + 9, ey, gold_c);
+        } else if (s_enemies[i].type == ENEMY_ARMOR) {
+            g_api->color_round_rect(ex - 8, ey - 8, 17, 17, 3, orange_c, false);
+            g_api->color_round_rect(ex - 4, ey - 4, 9, 9, 2, red_c, true);
+        } else if (s_enemies[i].type == ENEMY_MINE) {
+            g_api->color_circle(ex, ey, 6, gold_c, false);
+            g_api->color_circle(ex, ey, 3, red_c, true);
+        } else if (s_enemies[i].type == ENEMY_BOSS) {
+            g_api->color_round_rect(ex - 15, ey - 18, 30, 36, 5, mag_c, true);
+            g_api->color_round_rect(ex - 15, ey - 18, 30, 36, 5, gold_c, false);
+            g_api->color_circle(ex - 3, ey, 7, red_c, true);
+            int bar_w = (s_enemies[i].hp * 56) / (s_enemies[i].max_hp > 0 ? s_enemies[i].max_hp : 1);
+            if (bar_w < 0) bar_w = 0;
+            g_api->color_round_rect(176, 4, 58, 9, 2, space_c, true);
+            if (bar_w > 0) g_api->color_round_rect(177, 5, bar_w, 7, 2, red_c, true);
+        }
+    }
+
+    for (int b = 0; b < MAX_ENEMY_BULLETS; b++) {
+        if (s_enemy_bullets[b].active) {
+            g_api->color_circle(SI_X(s_enemy_bullets[b].x), SI_Y(s_enemy_bullets[b].y), 3, gold_c, true);
+        }
+    }
+
+    if (s_state != SI_STATE_PLAYING) {
+        g_api->color_round_rect(28, 36, 184, 62, 8, hud_bg, true);
+        g_api->color_round_rect(28, 36, 184, 62, 8, s_state == SI_STATE_GAME_OVER ? red_c : cyan_c, false);
+        if (s_state == SI_STATE_TITLE) {
+            g_api->color_text(48, 46, "SPACE IMPACT 2", cyan_c, hud_bg, 1);
+            g_api->color_text(68, 72, "[OK] TO LAUNCH", white_c, hud_bg, 0);
+        } else if (s_state == SI_STATE_STAGE_CLEAR) {
+            g_api->color_text(44, 46, "SECTOR SECURED!", lime_c, hud_bg, 1);
+            snprintf(buf, sizeof(buf), "STAGE %d READY", s_stage + 1);
+            g_api->color_text(74, 72, buf, white_c, hud_bg, 0);
+        } else if (s_state == SI_STATE_GAME_OVER) {
+            g_api->color_text(72, 46, "GAME OVER", red_c, hud_bg, 1);
+            snprintf(buf, sizeof(buf), "BEST:%d  [OK] RETRY", s_high_score);
+            g_api->color_text(58, 72, buf, white_c, hud_bg, 0);
+        }
+    }
+
+    g_api->color_flush();
+}
+
 void space_impact_render(void) {
     if (!g_api) return;
+    if (si_has_color()) {
+        space_impact_render_color();
+        return;
+    }
 
     g_api->clear_screen();
 

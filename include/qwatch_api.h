@@ -12,8 +12,11 @@ extern "C" {
 // 1. MAGIC & VERSIONING
 // -------------------------------------------------------------
 #define QAPP_MAGIC 0x51415050U // ASCII "QAPP"
-#define QAPP_API_VERSION 1U
+#define QAPP_API_VERSION 2U
 #define QAPP_MIN_COMPAT_VERSION 1U
+
+// Portable RGB565 Color Packing Macro for Q-Apps (R:0-255, G:0-255, B:0-255)
+#define QRGB565(r, g, b) ((uint16_t)((((uint16_t)(r) & 0xF8U) << 8) | (((uint16_t)(g) & 0xFCU) << 3) | ((uint16_t)(b) >> 3)))
 
 // -------------------------------------------------------------
 // 2. ERROR CODES
@@ -46,7 +49,8 @@ typedef enum {
 #define QAPP_CAP_RGB_LED     (1U << 7)  // WS2812 Onboard RGB LED
 #define QAPP_CAP_IR          (1U << 8)  // Infrared Transceiver (GPIO 18 TX, 17 RX)
 #define QAPP_CAP_STORAGE     (1U << 9)  // LittleFS App Sandbox
-#define QAPP_CAP_ALL         0x000003FFU
+#define QAPP_CAP_COLOR_GFX   (1U << 10) // 240x135 RGB565 Color IPS Canvas (v2+)
+#define QAPP_CAP_ALL         0x000007FFU
 
 // -------------------------------------------------------------
 // 4. BUTTON DEFINITIONS & EVENTS
@@ -166,6 +170,21 @@ typedef struct QWatchAPI {
     // === LOGGING & LIFECYCLE ===
     void (*log_print)(const char* msg);
     void (*exit_app)(void);
+
+    // === v2: COLOR IPS GRAPHICS (240x135 RGB565, Append-Only) ===
+    bool (*is_color_display)(void);
+    void (*get_screen_size)(int16_t* out_w, int16_t* out_h);
+    void (*color_clear)(uint16_t color565);
+    void (*color_pixel)(int16_t x, int16_t y, uint16_t color565);
+    void (*color_line)(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color565);
+    void (*color_rect)(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565, bool fill);
+    void (*color_round_rect)(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color565, bool fill);
+    void (*color_circle)(int16_t x, int16_t y, int16_t r, uint16_t color565, bool fill);
+    void (*color_triangle)(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color565, bool fill);
+    // bg565 == fg565 draws with transparent background; size 0=6x8, 1=8x16, 2+=Font4
+    void (*color_text)(int16_t x, int16_t y, const char* str, uint16_t fg565, uint16_t bg565, uint8_t size);
+    void (*color_bitmap_rgb565)(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* pixels_rgb565);
+    void (*color_flush)(void);
 } QWatchAPI;
 
 // -------------------------------------------------------------

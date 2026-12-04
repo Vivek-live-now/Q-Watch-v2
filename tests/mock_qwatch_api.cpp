@@ -8,8 +8,13 @@
 #define MOCK_FB_WIDTH 128
 #define MOCK_FB_HEIGHT 64
 #define MOCK_FB_SIZE (MOCK_FB_WIDTH * MOCK_FB_HEIGHT / 8) // 1024 bytes
+#define MOCK_COLOR_W 240
+#define MOCK_COLOR_H 135
 
 static uint8_t s_mock_fb[MOCK_FB_SIZE];
+static uint16_t s_mock_color_fb[MOCK_COLOR_W * MOCK_COLOR_H];
+static bool s_mock_color_enabled = true;
+static int s_color_flush_count = 0;
 static uint8_t s_mock_buttons = 0;
 static QTelemetry s_mock_telemetry;
 static uint16_t s_last_tone_freq = 0;
@@ -240,6 +245,115 @@ static void cb_exit_app(void) {
     s_exit_requested = true;
 }
 
+// -------------------------------------------------------------
+// Mock v2 Color IPS Callbacks (240x135 RGB565)
+// -------------------------------------------------------------
+static bool cb_is_color_display(void) {
+    return s_mock_color_enabled;
+}
+
+static void cb_get_screen_size(int16_t* out_w, int16_t* out_h) {
+    if (out_w) *out_w = s_mock_color_enabled ? MOCK_COLOR_W : MOCK_FB_WIDTH;
+    if (out_h) *out_h = s_mock_color_enabled ? MOCK_COLOR_H : MOCK_FB_HEIGHT;
+}
+
+static void cb_color_clear(uint16_t color565) {
+    for (int i = 0; i < MOCK_COLOR_W * MOCK_COLOR_H; i++) {
+        s_mock_color_fb[i] = color565;
+    }
+}
+
+static void cb_color_pixel(int16_t x, int16_t y, uint16_t color565) {
+    if (x < 0 || x >= MOCK_COLOR_W || y < 0 || y >= MOCK_COLOR_H) return;
+    s_mock_color_fb[y * MOCK_COLOR_W + x] = color565;
+}
+
+static void cb_color_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color565) {
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy, e2;
+    while (1) {
+        cb_color_pixel(x0, y0, color565);
+        if (x0 == x1 && y0 == y1) break;
+        e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+static void cb_color_rect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color565, bool fill) {
+    if (w <= 0 || h <= 0) return;
+    if (fill) {
+        for (int16_t j = y; j < y + h; j++) {
+            for (int16_t i = x; i < x + w; i++) cb_color_pixel(i, j, color565);
+        }
+    } else {
+        cb_color_line(x, y, x + w - 1, y, color565);
+        cb_color_line(x, y + h - 1, x + w - 1, y + h - 1, color565);
+        cb_color_line(x, y, x, y + h - 1, color565);
+        cb_color_line(x + w - 1, y, x + w - 1, y + h - 1, color565);
+    }
+}
+
+static void cb_color_round_rect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color565, bool fill) {
+    (void)r;
+    cb_color_rect(x, y, w, h, color565, fill);
+}
+
+static void cb_color_circle(int16_t xc, int16_t yc, int16_t r, uint16_t color565, bool fill) {
+    int x = 0, y = r, d = 3 - 2 * r;
+    while (y >= x) {
+        if (fill) {
+            for (int i = xc - x; i <= xc + x; i++) {
+                cb_color_pixel(i, yc + y, color565);
+                cb_color_pixel(i, yc - y, color565);
+            }
+            for (int i = xc - y; i <= xc + y; i++) {
+                cb_color_pixel(i, yc + x, color565);
+                cb_color_pixel(i, yc - x, color565);
+            }
+        } else {
+            cb_color_pixel(xc + x, yc + y, color565);
+            cb_color_pixel(xc - x, yc + y, color565);
+            cb_color_pixel(xc + x, yc - y, color565);
+            cb_color_pixel(xc - x, yc - y, color565);
+            cb_color_pixel(xc + y, yc + x, color565);
+            cb_color_pixel(xc - y, yc + x, color565);
+            cb_color_pixel(xc + y, yc - x, color565);
+            cb_color_pixel(xc - y, yc - x, color565);
+        }
+        x++;
+        if (d > 0) { y--; d += 4 * (x - y) + 10; }
+        else { d += 4 * x + 6; }
+    }
+}
+
+static void cb_color_triangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color565, bool fill) {
+    cb_color_line(x0, y0, x1, y1, color565);
+    cb_color_line(x1, y1, x2, y2, color565);
+    cb_color_line(x2, y2, x0, y0, color565);
+    if (fill) {
+        cb_color_pixel((x0 + x1 + x2) / 3, (y0 + y1 + y2) / 3, color565);
+    }
+}
+
+static void cb_color_text(int16_t x, int16_t y, const char* str, uint16_t fg565, uint16_t bg565, uint8_t size) {
+    (void)x; (void)y; (void)str; (void)fg565; (void)bg565; (void)size;
+}
+
+static void cb_color_bitmap_rgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t* pixels_rgb565) {
+    if (!pixels_rgb565 || w <= 0 || h <= 0) return;
+    for (int16_t j = 0; j < h; j++) {
+        for (int16_t i = 0; i < w; i++) {
+            cb_color_pixel(x + i, y + j, pixels_rgb565[j * w + i]);
+        }
+    }
+}
+
+static void cb_color_flush(void) {
+    s_color_flush_count++;
+}
+
 static const QWatchAPI s_mock_api = {
     .api_version = QAPP_API_VERSION,
     .supported_caps = QAPP_CAP_ALL,
@@ -280,7 +394,20 @@ static const QWatchAPI s_mock_api = {
     .file_exists = cb_file_exists,
 
     .log_print = cb_log_print,
-    .exit_app = cb_exit_app
+    .exit_app = cb_exit_app,
+
+    .is_color_display = cb_is_color_display,
+    .get_screen_size = cb_get_screen_size,
+    .color_clear = cb_color_clear,
+    .color_pixel = cb_color_pixel,
+    .color_line = cb_color_line,
+    .color_rect = cb_color_rect,
+    .color_round_rect = cb_color_round_rect,
+    .color_circle = cb_color_circle,
+    .color_triangle = cb_color_triangle,
+    .color_text = cb_color_text,
+    .color_bitmap_rgb565 = cb_color_bitmap_rgb565,
+    .color_flush = cb_color_flush
 };
 
 const QWatchAPI* get_mock_qwatch_api(void) {
@@ -289,6 +416,9 @@ const QWatchAPI* get_mock_qwatch_api(void) {
 
 void mock_reset_state(void) {
     memset(s_mock_fb, 0, sizeof(s_mock_fb));
+    memset(s_mock_color_fb, 0, sizeof(s_mock_color_fb));
+    s_mock_color_enabled = false;
+    s_color_flush_count = 0;
     s_mock_buttons = 0;
     memset(&s_mock_telemetry, 0, sizeof(s_mock_telemetry));
     s_last_tone_freq = 0;
@@ -339,4 +469,20 @@ bool mock_is_health_sensor_enabled(void) {
 
 int mock_get_flush_count(void) {
     return s_flush_count;
+}
+
+void mock_set_color_display(bool enabled) {
+    s_mock_color_enabled = enabled;
+}
+
+bool mock_is_color_display(void) {
+    return s_mock_color_enabled;
+}
+
+const uint16_t* mock_get_color_buffer(void) {
+    return s_mock_color_fb;
+}
+
+int mock_get_color_flush_count(void) {
+    return s_color_flush_count;
 }
