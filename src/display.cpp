@@ -2949,6 +2949,77 @@ void DisplayManager::drawAppCompass() {
     String fullHdg = hdgStr + " " + String(dirStr);
     int w = oled.getStrWidth(fullHdg.c_str());
     oled.drawStr(64 - w/2, 60, fullHdg.c_str());
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        s_ips_canvas.setTextSize(1);
+
+        // Left Rotating Color Compass Rose
+        const int rcx = 68;
+        const int rcy = 64;
+        const int rr = 54;
+        s_ips_canvas.fillSmoothCircle(rcx, rcy, rr + 2, th.card_border);
+        s_ips_canvas.fillSmoothCircle(rcx, rcy, rr, th.card);
+        s_ips_canvas.drawCircle(rcx, rcy, rr - 14, th.dim);
+
+        for (int i = 0; i < 360; i += 15) {
+            float rad = (i - heading - 90.0f) * 3.14159265f / 180.0f;
+            int len = (i % 90 == 0) ? 9 : ((i % 30 == 0) ? 6 : 3);
+            int x1 = rcx + static_cast<int>(rr * cosf(rad));
+            int y1 = rcy + static_cast<int>(rr * sinf(rad));
+            int x2 = rcx + static_cast<int>((rr - len) * cosf(rad));
+            int y2 = rcy + static_cast<int>((rr - len) * sinf(rad));
+            uint16_t tcol = (i == 0) ? th.alert : ((i % 90 == 0) ? th.accent_primary : ((i % 30 == 0) ? th.text_secondary : th.dim));
+            s_ips_canvas.drawLine(x1, y1, x2, y2, tcol);
+
+            if (i % 90 == 0) {
+                const char* lbl = (i == 0) ? "N" : ((i == 90) ? "E" : ((i == 180) ? "S" : "W"));
+                int tx = rcx + static_cast<int>((rr - 18) * cosf(rad));
+                int ty = rcy + static_cast<int>((rr - 18) * sinf(rad));
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor((i == 0) ? th.alert : th.accent_secondary);
+                s_ips_canvas.drawString(lbl, tx, ty);
+            }
+        }
+
+        // Fixed Top Lubber Pointer & Center Needle
+        s_ips_canvas.fillTriangle(rcx, 6, rcx - 5, 14, rcx + 5, 14, th.warn);
+        s_ips_canvas.drawFastHLine(rcx - 10, rcy, 20, th.dim);
+        s_ips_canvas.drawFastVLine(rcx, rcy - 10, 20, th.dim);
+        s_ips_canvas.fillSmoothCircle(rcx, rcy, 4, th.accent_primary);
+
+        // Right Column: Heading Hero Card + Status Card
+        drawIpsBentoCard(134, 8, 98, 60, 11, th.card, th.accent_primary);
+        char deg_buf[12];
+        snprintf(deg_buf, sizeof(deg_buf), "%03d", (static_cast<int>(heading) % 360 + 360) % 360);
+        s_ips_canvas.setFont(&fonts::Font4);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(deg_buf, 174, 28);
+        s_ips_canvas.drawCircle(206, 20, 3, th.accent_primary);
+
+        s_ips_canvas.fillSmoothRoundRect(156, 44, 54, 18, 7, th.accent_primary);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.bg);
+        s_ips_canvas.drawString(dirStr, 183, 53);
+
+        drawIpsBentoCard(134, 74, 98, 48, 10, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(sensors.isTiltedZMode() ? th.warn : th.good);
+        s_ips_canvas.drawString(sensors.isTiltedZMode() ? "MODE: Z-AXIS" : "MODE: HORIZON", 183, 86);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString(sensors.isMagOk() ? sensors.getMagChipName() : "IMU YAW", 183, 98);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("[OK] METRICS", 183, 111);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompassMetrics() {
@@ -3000,6 +3071,57 @@ void DisplayManager::drawAppCompassMetrics() {
         prev_x = curr_x;
         prev_y = curr_y;
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        s_ips_canvas.setTextSize(1);
+
+        char tbuf[20];
+        snprintf(tbuf, sizeof(tbuf), "%.1fuT", magTotal);
+        drawIpsHeaderBar("MAG METRICS", tbuf, th, th.accent_cute);
+
+        // 3 Axis Colored Chips
+        char xbuf[14], ybuf[14], zbuf[14];
+        snprintf(xbuf, sizeof(xbuf), "X %.1f", data.mx);
+        snprintf(ybuf, sizeof(ybuf), "Y %.1f", data.my);
+        snprintf(zbuf, sizeof(zbuf), "Z %.1f", data.mz);
+        drawIpsBentoCard(8, 27, 72, 22, 6, th.card, th.alert);
+        drawIpsBentoCard(84, 27, 72, 22, 6, th.card, th.good);
+        drawIpsBentoCard(160, 27, 72, 22, 6, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.alert);
+        s_ips_canvas.drawString(xbuf, 44, 38);
+        s_ips_canvas.setTextColor(th.good);
+        s_ips_canvas.drawString(ybuf, 120, 38);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(zbuf, 196, 38);
+
+        // Live Waveform Card
+        const int gx = 8, gy = 54, gw = 224, gh = 69;
+        drawIpsBentoCard(gx, gy, gw, gh, 9, th.card, th.card_border);
+        s_ips_canvas.drawFastHLine(gx + 6, gy + gh / 2, gw - 12, th.dim);
+        int px = gx + 8;
+        int py = gy + gh - 6 - static_cast<int>((mag_history[mag_history_idx % 64] / max_val) * (gh - 12));
+        for (int i = 0; i < 63; i++) {
+            int idx2 = (mag_history_idx + i + 1) % 64;
+            int cx = gx + 8 + ((i + 1) * (gw - 16) / 63);
+            int cy = gy + gh - 6 - static_cast<int>((mag_history[idx2] / max_val) * (gh - 12));
+            if (cy < gy + 5) cy = gy + 5;
+            if (cy > gy + gh - 5) cy = gy + gh - 5;
+            s_ips_canvas.drawLine(px, py, cx, cy, th.accent_primary);
+            px = cx;
+            py = cy;
+        }
+        s_ips_canvas.fillSmoothCircle(px, py, 3, th.accent_cute);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 #include "max30102_manager.h"
@@ -3271,6 +3393,61 @@ void DisplayManager::drawAppAirMouse() {
     } else {
         oled.drawStr(4, 63, "U:L D:R OK:BK L-OK:PAUS"); // OK:BK L-C:PAUS
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        const char* st_lbl = (st == AirMouseBleStatus::CONNECTED) ? "LINKED" :
+                             (st == AirMouseBleStatus::OFF) ? "OFF" :
+                             (st == AirMouseBleStatus::DISCONNECTED) ? "DISC" : "WAIT";
+        uint16_t st_col = (st == AirMouseBleStatus::CONNECTED) ? th.good :
+                          (st == AirMouseBleStatus::DISCONNECTED || st == AirMouseBleStatus::OFF) ? th.alert : th.warn;
+        drawIpsHeaderBar("AIR MOUSE", st_lbl, th, st_col);
+
+        drawIpsBentoCard(8, 28, 108, 40, 9, th.card, th.accent_primary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("MODE", 16, 34);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.accent_primary);
+        const char* m_lbl = (airMouse.getMode() == AirMouseMode::POINTER) ?
+                            (airMouse.getPrecisionMode() ? "PTR [P]" : "POINTER") :
+                            (airMouse.getPrecisionMode() ? "SCR [P]" : "SCROLL");
+        s_ips_canvas.drawString(m_lbl, 16, 46);
+
+        drawIpsBentoCard(124, 28, 108, 40, 9, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("SENSITIVITY", 132, 34);
+        char sb[16];
+        snprintf(sb, sizeof(sb), "%.2fx", airMouse.getSensitivityScale());
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(sb, 132, 46);
+
+        bool moving = airMouse.isMovementActive() && !airMouse.isStationary();
+        uint16_t mv_col = airMouse.isMovementActive() ? (moving ? th.good : th.accent_cute) : th.warn;
+        drawIpsBentoCard(8, 73, 224, 26, 8, th.card, mv_col);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("MOTION", 16, 86);
+        drawIpsValueBadge(224, 86, airMouse.isMovementActive() ? (airMouse.isStationary() ? "STILL" : "ACTIVE") : "PAUSED", th, true);
+
+        s_ips_canvas.fillSmoothRoundRect(8, 104, 224, 19, 6, th.bg_alt);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString((!airMouse.isEnabled() || st == AirMouseBleStatus::DISCONNECTED) ?
+                                "[OK] RECONNECT   [L-C] EXIT" :
+                                "[U/D] L/R CLICK  [OK] BACK  [HOLD OK] PAUSE", 120, 113);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppMouseSettings() {
@@ -3389,6 +3566,31 @@ void DisplayManager::drawAppMouseSettings() {
     } else {
         oled.drawStr(4, 63, "OK:TOGGLE CANCEL:BACK");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const char* labels[10] = {
+            "SENSITIVITY", "DEAD ZONE", "ANTI-DEAD", "PRECISION",
+            "YAW + ROLL", "SWAP X/Y", "INVERT X", "INVERT Y",
+            "RECENTER GYRO", "START AIR MOUSE"
+        };
+        char v0[12], v1[12], v2[12];
+        snprintf(v0, sizeof(v0), "%.2fx", airMouse.getSensitivityScale());
+        snprintf(v1, sizeof(v1), "%.1f d", airMouse.getDeadZone());
+        snprintf(v2, sizeof(v2), "%.1f d", airMouse.getAntiDeadZone());
+        const char* vals[10] = {
+            v0, v1, v2,
+            airMouse.getPrecisionMode() ? "ON" : "OFF",
+            airMouse.getCombinedYawRoll() ? "ON" : "OFF",
+            airMouse.getSwapXY() ? "ON" : "OFF",
+            airMouse.getInvX() ? "ON" : "OFF",
+            airMouse.getInvY() ? "ON" : "OFF",
+            ">", ">"
+        };
+        drawIpsStandardMenuImpl(in_air_mouse ? "MOUSE [PAUSED]" : "MOUSE SETTINGS", labels, total_items, sel, offset, nullptr, vals);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppGestureAi() {
@@ -3456,6 +3658,45 @@ void DisplayManager::drawAppGestureAiHud() {
     // Footer
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(2, 63, "OK:ON/OFF  UP:SENS  C:CFG");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("GESTURE AI", gestureAi.isEnabled() ? "ON" : "OFF", th, gestureAi.isEnabled() ? th.good : th.alert);
+
+        bool active_g = (g != GestureType::NONE);
+        drawIpsBentoCard(8, 27, 224, 34, 9, active_g ? th.accent_primary : th.card, active_g ? th.accent_primary : th.card_border);
+        s_ips_canvas.setFont(&fonts::Font4);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(active_g ? th.bg : th.text_primary);
+        s_ips_canvas.drawString(active_g ? g_name : "IDLE / READY", 120, 44);
+
+        // Confidence Bar
+        drawIpsBentoCard(8, 65, 224, 24, 7, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString(conf_str, 16, 77);
+        s_ips_canvas.fillRoundRect(78, 73, 144, 8, 3, th.dim);
+        int cw = (conf * 144) / 100;
+        if (cw > 144) cw = 144;
+        if (cw > 0) s_ips_canvas.fillRoundRect(78, 73, cw, 8, 3, (conf >= 70) ? th.good : th.warn);
+
+        // Telemetry & Footer
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(stat1, 10, 96);
+        s_ips_canvas.setTextColor(th.accent_cute);
+        s_ips_canvas.drawString(stat2, 10, 106);
+
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("[OK] ON/OFF  [UP] SENS  [BACK] CFG", 120, 120);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppGestureAiSettings() {
@@ -3530,6 +3771,31 @@ void DisplayManager::drawAppGestureAiSettings() {
 
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(4, 63, "OK:TOGGLE/SEL CANCEL:BACK");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const char* labels[11] = {
+            "MASTER AI", "LIVE MONITOR", "SENSITIVITY", "RAISE WAKE",
+            "WRIST FLICK", "DOUBLE TAP", "SHAKE WATCH",
+            "FLICK ACTION", "TAP ACTION", "SHAKE ACTION", "RESET DEFAULTS"
+        };
+        const char* vals[11] = {
+            gestureAi.isEnabled() ? "ON" : "OFF",
+            ">",
+            gestureAi.getSensitivityName(),
+            gestureAi.isGestureEnabled(GestureType::RAISE_WAKE) ? "ON" : "OFF",
+            gestureAi.isGestureEnabled(GestureType::WRIST_FLICK) ? "ON" : "OFF",
+            gestureAi.isGestureEnabled(GestureType::DOUBLE_TAP) ? "ON" : "OFF",
+            gestureAi.isGestureEnabled(GestureType::SHAKE) ? "ON" : "OFF",
+            gestureAi.getActionName(gestureAi.getGestureAction(GestureType::WRIST_FLICK)),
+            gestureAi.getActionName(gestureAi.getGestureAction(GestureType::DOUBLE_TAP)),
+            gestureAi.getActionName(gestureAi.getGestureAction(GestureType::SHAKE)),
+            ">"
+        };
+        drawIpsStandardMenuImpl("GESTURE AI CFG", labels, total_items, sel, offset, nullptr, vals);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppMotion() {
@@ -3677,6 +3943,107 @@ void DisplayManager::drawAppMotionLevel() {
         oled.drawFrame(32, 48, 64, 13);
         oled.drawStr(42, 57, "ALT ZERO");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        s_ips_canvas.setTextSize(1);
+
+        // Left Artificial Horizon Instrument (x=6..152, y=6..122)
+        const int hcx = 79;
+        const int hcy = 64;
+        const int hr  = 54;
+        drawIpsBentoCard(6, 6, 146, 116, 14, th.card, th.card_border);
+
+        // Bank Arc
+        for (int b : bank_angles) {
+            float rad = (-90.0f + b) * 3.14159265f / 180.0f;
+            int x1 = hcx + static_cast<int>(hr * cosf(rad));
+            int y1 = hcy + static_cast<int>(hr * sinf(rad));
+            int tlen = (b % 30 == 0) ? 7 : 4;
+            int x2 = hcx + static_cast<int>((hr - tlen) * cosf(rad));
+            int y2 = hcy + static_cast<int>((hr - tlen) * sinf(rad));
+            s_ips_canvas.drawLine(x1, y1, x2, y2, (b == 0) ? th.warn : th.accent_secondary);
+        }
+        int irpx = hcx + static_cast<int>((hr - 4) * cosf(roll_rad_ptr));
+        int irpy = hcy + static_cast<int>((hr - 4) * sinf(roll_rad_ptr));
+        s_ips_canvas.fillSmoothCircle(irpx, irpy, 3, th.accent_cute);
+
+        // Clipped Horizon Line & Pitch Ladder inside Horizon Card
+        float ips_ps = 1.25f;
+        float ihc_x = hcx - (pitch * ips_ps) * v_x;
+        float ihc_y = hcy + (pitch * ips_ps) * v_y;
+        int16_t hx0 = static_cast<int16_t>(ihc_x - 56.0f * u_x);
+        int16_t hy0 = static_cast<int16_t>(ihc_y - 56.0f * u_y);
+        int16_t hx1 = static_cast<int16_t>(ihc_x + 56.0f * u_x);
+        int16_t hy1 = static_cast<int16_t>(ihc_y + 56.0f * u_y);
+        if (cs_clip_line(hx0, hy0, hx1, hy1, 12, 12, 146, 116)) {
+            s_ips_canvas.drawLine(hx0, hy0, hx1, hy1, th.good);
+            s_ips_canvas.drawLine(hx0, hy0 + 1, hx1, hy1 + 1, th.good);
+        }
+
+        for (int pm : pitch_marks) {
+            float loff = (pitch - pm) * ips_ps;
+            float lcx = hcx - loff * v_x;
+            float lcy = hcy + loff * v_y;
+            int16_t lx0 = static_cast<int16_t>(lcx - 16.0f * u_x);
+            int16_t ly0 = static_cast<int16_t>(lcy - 16.0f * u_y);
+            int16_t lx1 = static_cast<int16_t>(lcx + 16.0f * u_x);
+            int16_t ly1 = static_cast<int16_t>(lcy + 16.0f * u_y);
+            if (cs_clip_line(lx0, ly0, lx1, ly1, 16, 16, 142, 112)) {
+                s_ips_canvas.drawLine(lx0, ly0, lx1, ly1, (pm > 0) ? th.accent_secondary : th.warn);
+            }
+        }
+
+        // Fixed Center Aircraft Reticle
+        s_ips_canvas.fillSmoothCircle(hcx, hcy, 3, th.warn);
+        s_ips_canvas.drawFastHLine(hcx - 24, hcy, 15, th.warn);
+        s_ips_canvas.drawFastVLine(hcx - 24, hcy, 5, th.warn);
+        s_ips_canvas.drawFastHLine(hcx + 9, hcy, 15, th.warn);
+        s_ips_canvas.drawFastVLine(hcx + 24, hcy, 5, th.warn);
+
+        // Right Telemetry Stack (x=158..234)
+        drawIpsBentoCard(158, 6, 76, 35, 8, th.card, th.accent_secondary);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("HEADING", 196, 14);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(hdgBuf, 196, 28);
+
+        drawIpsBentoCard(158, 46, 76, 36, 8, th.card, th.accent_primary);
+        char pr_buf[20];
+        snprintf(pr_buf, sizeof(pr_buf), "P %+.0f", pitch);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(pr_buf, 196, 56);
+        snprintf(pr_buf, sizeof(pr_buf), "R %+.0f", roll);
+        s_ips_canvas.setTextColor(th.accent_primary);
+        s_ips_canvas.drawString(pr_buf, 196, 70);
+
+        drawIpsBentoCard(158, 87, 76, 35, 8, th.card, th.good);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("ALTITUDE", 196, 95);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.good);
+        char a_short[16];
+        snprintf(a_short, sizeof(a_short), "%+.1fm", env.altitude);
+        s_ips_canvas.drawString(a_short, 196, 109);
+
+        if (millis() - sensors.getLastAltZeroTime() < 1500) {
+            s_ips_canvas.fillSmoothRoundRect(42, 92, 74, 20, 6, th.good);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.bg);
+            s_ips_canvas.drawString("ALT ZERO", 79, 102);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppMotionData() {
@@ -3717,6 +4084,43 @@ void DisplayManager::drawAppMotionData() {
 
     snprintf(buf, sizeof(buf), "ALT: %+.1fm (REF:%.1f)", env.altitude, sensors.getReferencePressure());
     oled.drawStr(2, 63, buf);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char hdg_b[16];
+        snprintf(hdg_b, sizeof(hdg_b), "%03d %s", (int)heading, dirStr);
+        drawIpsHeaderBar("IMU6500 TELEMETRY", hdg_b, th, th.accent_secondary);
+
+        char tbuf[48];
+        drawIpsBentoCard(8, 27, 224, 21, 6, th.card, th.accent_primary);
+        snprintf(tbuf, sizeof(tbuf), "ATTITUDE  P:%+.1f   R:%+.1f   Y:%03d", o.pitch, o.roll, (int)heading);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(tbuf, 14, 37);
+
+        drawIpsBentoCard(8, 51, 224, 21, 6, th.card, th.good);
+        snprintf(tbuf, sizeof(tbuf), "ACCEL G   X:%+.2f  Y:%+.2f  Z:%+.2f", cal.ax, cal.ay, cal.az);
+        s_ips_canvas.setTextColor(th.good);
+        s_ips_canvas.drawString(tbuf, 14, 61);
+
+        drawIpsBentoCard(8, 75, 224, 21, 6, th.card, th.warn);
+        snprintf(tbuf, sizeof(tbuf), "GYRO d/s  X:%+.1f  Y:%+.1f  Z:%+.1f", cal.gx, cal.gy, cal.gz);
+        s_ips_canvas.setTextColor(th.warn);
+        s_ips_canvas.drawString(tbuf, 14, 85);
+
+        drawIpsBentoCard(8, 99, 224, 22, 6, th.card, th.accent_cute);
+        snprintf(tbuf, sizeof(tbuf), "ENV %.1fhPa  %.1fC  ALT %+.1fm", env.pressure, env.temperature, env.altitude);
+        s_ips_canvas.setTextColor(th.accent_cute);
+        s_ips_canvas.drawString(tbuf, 14, 110);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppMotionSettings() {
@@ -3775,6 +4179,38 @@ void DisplayManager::drawAppMotionSettings() {
                   " MAG:" + String(sensors.isMagOk() ? "OK" : "ERR") +
                   " BME:" + String(sensors.isBmeOk() ? "OK" : "ERR");
     oled.drawStr(4, 58, stat.c_str());
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        String vals[UICore::MOTION_MENU_ITEM_COUNT];
+        static const bool kImuFlags2[8][4] = {
+            {false, false, false, false},
+            {true,  false, true,  false},
+            {false, true,  true,  false},
+            {true,  true,  false, false},
+            {false, false, true,  true},
+            {true,  false, false, true},
+            {false, true,  false, true},
+            {true,  true,  true,  true}
+        };
+        int p = 0;
+        for (int k = 0; k < 8; k++) {
+            if (kImuFlags2[k][0] == sensors.getImuSwapXY() &&
+                kImuFlags2[k][1] == sensors.getImuInvX() &&
+                kImuFlags2[k][2] == sensors.getImuInvY() &&
+                kImuFlags2[k][3] == sensors.getImuInvZ()) {
+                p = k;
+                break;
+            }
+        }
+        vals[4] = "[" + String(p + 1) + "/8]";
+        vals[5] = sensors.getImuSwapXY() ? "ON" : "OFF";
+        vals[6] = sensors.getImuInvX() ? "ON" : "OFF";
+        vals[7] = sensors.getImuInvZ() ? "ON" : "OFF";
+        drawIpsStandardMenuImpl("MOTION SETTINGS", ui.motion_menu_items, UICore::MOTION_MENU_ITEM_COUNT, sel, offset, vals, nullptr);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppMotionOrientation3D() {
@@ -4011,6 +4447,69 @@ void DisplayManager::drawAppWireframe3D() {
 
         oled.drawStr(66, 62, "OK:MODE UP/DN:MDL");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        s_ips_canvas.setTextSize(1);
+
+        if (!full) {
+            const char* mode_badge = (wireframe3d.getControlMode() == WireframeControlMode::IMU_TILT) ? "IMU TILT" : "AUTO SPIN";
+            drawIpsHeaderBar(wireframe3d.getModelName(wireframe3d.getModel()), mode_badge, th, th.accent_primary);
+        }
+
+        const int16_t ips_ymin = full ? 2 : 25;
+        const int16_t ips_ymax = full ? 126 : 108;
+        if (verts && edges && vert_count > 0) {
+            const uint16_t edge_cols[4] = {th.accent_primary, th.accent_secondary, th.accent_cute, th.warn};
+            for (size_t i = 0; i < edge_count; i++) {
+                uint8_t v1 = edges[i].v1;
+                uint8_t v2 = edges[i].v2;
+                if (v1 < vert_count && v2 < vert_count) {
+                    int16_t ix0 = static_cast<int16_t>((verts[v1].x * 240) / 128);
+                    int16_t iy0 = static_cast<int16_t>((verts[v1].y * 135) / 64);
+                    int16_t ix1 = static_cast<int16_t>((verts[v2].x * 240) / 128);
+                    int16_t iy1 = static_cast<int16_t>((verts[v2].y * 135) / 64);
+                    if (cs_clip_line(ix0, iy0, ix1, iy1, 2, ips_ymin, 237, ips_ymax)) {
+                        uint16_t ecol = edge_cols[i % 4];
+                        s_ips_canvas.drawLine(ix0, iy0, ix1, iy1, ecol);
+                    }
+                }
+            }
+            for (size_t v = 0; v < vert_count; v++) {
+                int16_t vx = static_cast<int16_t>((verts[v].x * 240) / 128);
+                int16_t vy = static_cast<int16_t>((verts[v].y * 135) / 64);
+                if (vx >= 2 && vx <= 237 && vy >= ips_ymin && vy <= ips_ymax) {
+                    s_ips_canvas.fillCircle(vx, vy, 2, th.text_primary);
+                }
+            }
+        }
+
+        if (!full) {
+            s_ips_canvas.fillSmoothRoundRect(6, 110, 228, 16, 5, th.bg_alt);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.good);
+            if (wireframe3d.isFpsDisplayEnabled()) {
+                char perf[32];
+                snprintf(perf, sizeof(perf), "%uus | %.0f FPS", wireframe3d.getRenderTimeUs(), wireframe3d.getFps());
+                s_ips_canvas.drawString(perf, 12, 118);
+            } else {
+                char ang[32];
+                snprintf(ang, sizeof(ang), "P:%+d R:%+d Y:%+d", wireframe3d.getPitch(), wireframe3d.getRoll(), wireframe3d.getYaw());
+                s_ips_canvas.drawString(ang, 12, 118);
+            }
+            s_ips_canvas.setTextDatum(MR_DATUM);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString("OK:MODE  UP/DN:MDL", 228, 118);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 
@@ -5154,6 +5653,30 @@ void DisplayManager::drawAppCompassCalSweep() {
 
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(10, 58, "PRESS OK TO CANCEL");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char pbuf[12];
+        snprintf(pbuf, sizeof(pbuf), "%d%%", p);
+        drawIpsHeaderBar("COMPASS CAL", pbuf, th, th.accent_primary);
+        drawIpsBentoCard(10, 30, 220, 88, 12, th.card, th.accent_primary);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString("ROTATE IN FIGURE-8", 120, 50);
+        s_ips_canvas.fillRoundRect(22, 66, 196, 12, 5, th.dim);
+        int bw = (p * 196) / 100;
+        if (bw > 0) s_ips_canvas.fillRoundRect(22, 66, bw, 12, 5, th.good);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("PRESS [OK] TO CANCEL", 120, 98);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompassCalResult() {
@@ -5174,6 +5697,35 @@ void DisplayManager::drawAppCompassCalResult() {
     oled.drawHLine(0, 48, 128);
     oled.setFont(u8g2_font_4x6_tr);
     oled.drawStr(4, 58, "UP/OK: SAVE    DN: CANCEL");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("CAL RESULT", res.is_good ? "PASS" : "RETRY", th, res.is_good ? th.good : th.alert);
+
+        auto drawResRow = [&](int y, const char* lbl, const char* val, bool ok) {
+            drawIpsBentoCard(8, y, 224, 22, 7, th.card, ok ? th.good : th.alert);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString(lbl, 16, y + 11);
+            drawIpsValueBadge(224, y + 11, val, th, true);
+        };
+        drawResRow(28, "SPHERE COVERAGE", res.coverage_ok ? "ON" : "POOR", res.coverage_ok);
+        drawResRow(54, "FIELD UNIFORMITY", res.field_ok ? "ON" : "ERR", res.field_ok);
+        drawResRow(80, "OVERALL QUALITY", res.is_good ? "ON" : "BAD", res.is_good);
+
+        s_ips_canvas.fillSmoothRoundRect(8, 106, 224, 17, 6, th.bg_alt);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("[UP/OK] SAVE   [DN] CANCEL", 120, 114);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompassTelemetry() {
@@ -5208,6 +5760,41 @@ void DisplayManager::drawAppCompassTelemetry() {
 
     String filtStr = "FILT:" + String(sensors.getMagFilterModeName());
     oled.drawStr(2, 62, filtStr.c_str());
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("MAG DIAGNOSTICS", sensors.isMagOk() ? "OK" : "NONE", th, sensors.isMagOk() ? th.good : th.alert);
+
+        char lbuf[48];
+        drawIpsBentoCard(8, 27, 224, 21, 6, th.card, th.card_border);
+        snprintf(lbuf, sizeof(lbuf), "RAW  X:%d  Y:%d  Z:%d", raw.mx, raw.my, raw.mz);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString(lbuf, 14, 37);
+
+        drawIpsBentoCard(8, 51, 224, 21, 6, th.card, th.accent_primary);
+        snprintf(lbuf, sizeof(lbuf), "CAL  X:%.1f  Y:%.1f  Z:%.1f", cal.mx, cal.my, cal.mz);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(lbuf, 14, 61);
+
+        drawIpsBentoCard(8, 75, 224, 21, 6, th.card, th.accent_secondary);
+        snprintf(lbuf, sizeof(lbuf), "HDG %.1f deg   DEC %.1f deg", sensors.getOrientation().yaw, mcal.declination);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(lbuf, 14, 85);
+
+        drawIpsBentoCard(8, 99, 224, 22, 6, th.card, th.good);
+        snprintf(lbuf, sizeof(lbuf), "CHIP: %s   FILT: %s", sensors.getMagChipName(), sensors.getMagFilterModeName());
+        s_ips_canvas.setTextColor(th.good);
+        s_ips_canvas.drawString(lbuf, 14, 110);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompassDeclination() {
@@ -5218,6 +5805,32 @@ void DisplayManager::drawAppCompassDeclination() {
     String dStr = String(sensors.getMagCalibration().declination, 1) + "\260";
     int w = oled.getStrWidth(dStr.c_str());
     oled.drawStr(64 - w/2, 44, dStr.c_str());
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar("DECLINATION", "DEG", th, th.warn);
+        drawIpsBentoCard(14, 30, 212, 86, 12, th.card, th.warn);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        s_ips_canvas.drawString("MAGNETIC OFFSET", 120, 48);
+
+        char dbuf[16];
+        snprintf(dbuf, sizeof(dbuf), "%+.1f deg", sensors.getMagCalibration().declination);
+        s_ips_canvas.setFont(&fonts::Font4);
+        s_ips_canvas.setTextColor(th.warn);
+        s_ips_canvas.drawString(dbuf, 120, 76);
+
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("[UP/DN] ADJUST   [OK] SAVE", 120, 102);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppCompassOrientation3D() {
