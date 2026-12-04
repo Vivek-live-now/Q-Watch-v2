@@ -26,6 +26,7 @@
 #include "poly_synth.h"
 #include "wireframe_3d.h"
 #include "gdma_manager.h"
+#include "ui_theme.h"
 
 #if QWATCH_M5STICKS3
 static uint8_t u8x8_m5_noop_cb(u8x8_t*, uint8_t, uint8_t, void*) {
@@ -67,25 +68,9 @@ static uint8_t s_x_lut[240];
 static bool s_lut_init = false;
 
 static void getIpsPaletteColors(int idx, uint16_t& out_fg, uint16_t& out_dim) {
-    switch (idx) {
-        case 1: // GREEN
-            out_fg  = M5.Display.color565(0, 255, 110);
-            out_dim = M5.Display.color565(0, 95, 45);
-            break;
-        case 2: // AMBER
-            out_fg  = M5.Display.color565(255, 185, 0);
-            out_dim = M5.Display.color565(105, 70, 0);
-            break;
-        case 3: // WHITE
-            out_fg  = M5.Display.color565(235, 240, 245);
-            out_dim = M5.Display.color565(90, 95, 105);
-            break;
-        case 0: // CYAN
-        default:
-            out_fg  = M5.Display.color565(0, 238, 255);
-            out_dim = M5.Display.color565(0, 85, 95);
-            break;
-    }
+    const UiThemePalette& th = getUiTheme(idx);
+    out_fg = th.accent_primary;
+    out_dim = th.dim;
 }
 
 static void compositeOledOverlayOntoIps(const uint8_t* buf, uint16_t fg_native) {
@@ -136,6 +121,13 @@ static void blitVirtualOledToIps() {
     s_ips_canvas.drawPixel(0, 0, bg_col);
     const uint16_t bg_native = static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0];
     static_cast<uint16_t*>(s_ips_canvas.getBuffer())[0] = saved_px0;
+
+    if (displayManager.isIpsFullFrameReady()) {
+        s_ips_canvas.pushSprite(0, 0);
+        displayManager.setIpsFullFrameReady(false);
+        displayManager.setDirectColorActive(false);
+        return;
+    }
 
     if (displayManager.isDirectColorActive()) {
         // Direct color IPS frame already pushed into s_ips_canvas; composite any lit HUD/toast pixels over it
@@ -449,6 +441,7 @@ void DisplayManager::update() {
         return;
     }
 
+    ips_full_frame_ready = false;
     oled.clearBuffer();
 
     if (wifiPortal.getState() == WifiState::PORTAL && ui.getState() != UIState::APP_SETTINGS) {
@@ -524,7 +517,43 @@ void DisplayManager::update() {
     flushAsync();
 }
 
+bool DisplayManager::isIpsColorMode() const {
+#if QWATCH_M5STICKS3
+    return !isClassicOledTheme(settingsManager.get().ips_palette_idx);
+#else
+    return false;
+#endif
+}
+
+void DisplayManager::drawIpsToastOverlay() {
+#if QWATCH_M5STICKS3
+    const char* msg = ui.getToastMessage();
+    if (!msg || msg[0] == '\0') return;
+    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextSize(1);
+    int tw = s_ips_canvas.textWidth(msg);
+    int pw = tw + 22;
+    if (pw > 224) pw = 224;
+    if (pw < 80) pw = 80;
+    int px = (240 - pw) / 2;
+    int py = 52;
+    int ph = 26;
+    s_ips_canvas.fillSmoothRoundRect(px - 2, py - 2, pw + 4, ph + 4, 11, th.bg);
+    s_ips_canvas.fillSmoothRoundRect(px, py, pw, ph, 10, th.card);
+    s_ips_canvas.drawRoundRect(px, py, pw, ph, 10, th.accent_primary);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.text_primary);
+    s_ips_canvas.drawString(msg, 120, py + ph / 2);
+    s_ips_canvas.setTextDatum(TL_DATUM);
+#endif
+}
+
 void DisplayManager::drawToastOverlay() {
+    if (ips_full_frame_ready) {
+        drawIpsToastOverlay();
+        return;
+    }
     const char* msg = ui.getToastMessage();
     if (msg && msg[0] != '\0') {
         oled.setFont(u8g2_font_6x10_tf);
@@ -768,9 +797,850 @@ void DisplayManager::drawAppHome() {
         case 1: drawHomeAnalog(); break;
         case 2: drawHomeRetro(); break;
         case 3: drawHomeMission(); break;
+        case 4: drawHomeMochiBuddy(); break;
+        case 5: drawHomeKawaiiPill(); break;
         default: drawHomeDigital(); break;
     }
 }
+
+#if QWATCH_M5STICKS3
+static void drawIpsBottomStrip(const UiThemePalette& th) {
+    s_ips_canvas.fillRect(0, 128, 240, 7, th.bg);
+    s_ips_canvas.drawFastHLine(0, 128, 240, th.dim);
+    if (ledManager.isMasterSwitchOn()) {
+        CRGB lc = ledManager.getActiveColor();
+        if (lc.r || lc.g || lc.b) {
+            s_ips_canvas.fillCircle(8, 131, 2, M5.Display.color565(lc.r, lc.g, lc.b));
+        }
+    }
+    int pct = battery.readPercentage();
+    bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+    uint16_t bat_col = chg ? th.good : ((pct <= 20) ? th.alert : th.accent_primary);
+    s_ips_canvas.drawRect(196, 130, 38, 4, th.dim);
+    s_ips_canvas.fillRect(234, 131, 2, 2, th.dim);
+    int bw = (pct * 36) / 100;
+    if (bw > 0) {
+        s_ips_canvas.fillRect(197, 131, bw, 2, bat_col);
+    }
+}
+
+static void drawIpsBentoCard(int x, int y, int w, int h, int r, uint16_t fill, uint16_t border) {
+    s_ips_canvas.fillSmoothRoundRect(x, y, w, h, r, fill);
+    s_ips_canvas.drawRoundRect(x, y, w, h, r, border);
+}
+
+static void drawIpsArcSweep(int cx, int cy, int r0, int r1, int start_deg, int sweep_deg, uint16_t col) {
+    if (sweep_deg <= 0) return;
+    if (sweep_deg >= 360) {
+        s_ips_canvas.fillArc(cx, cy, r0, r1, 0, 360, col);
+        return;
+    }
+    int a0 = ((start_deg % 360) + 360) % 360;
+    int a1 = a0 + sweep_deg;
+    if (a1 <= 360) {
+        s_ips_canvas.fillArc(cx, cy, r0, r1, a0, a1, col);
+    } else {
+        s_ips_canvas.fillArc(cx, cy, r0, r1, a0, 360, col);
+        s_ips_canvas.fillArc(cx, cy, r0, r1, 0, a1 - 360, col);
+    }
+}
+
+static void formatHomeTimeHhMm(const SettingsData& s, char* buf, size_t len, bool& is_pm, bool& is_12h) {
+    is_12h = !s.format_24hr;
+    int hr = qclock.getHour();
+    is_pm = (hr >= 12);
+    if (!qclock.isTimeSet()) {
+        snprintf(buf, len, "--:--");
+        return;
+    }
+    int disp_hr = hr;
+    if (is_12h) {
+        disp_hr = hr % 12;
+        if (disp_hr == 0) disp_hr = 12;
+    }
+    snprintf(buf, len, "%02d:%02d", disp_hr, qclock.getMinute());
+}
+
+static float getWatchHomeTemp(bool& valid) {
+    if (sensors.isBmeOk()) {
+        valid = true;
+        return sensors.getEnvData().temperature;
+    }
+    if (weather.getData().valid) {
+        valid = true;
+        return weather.getData().temperature;
+    }
+    valid = false;
+    return 0.0f;
+}
+
+static String getWatchHomeCond() {
+    if (weather.getData().valid && weather.getData().condition.length() > 0) {
+        return weather.getData().condition;
+    }
+    if (sensors.isBmeOk()) {
+        float hum = sensors.getEnvData().humidity;
+        if (hum > 75.0f) return "Clouds";
+        return "Clear";
+    }
+    return "Clear";
+}
+
+static void drawIpsWeatherArt(int cx, int cy, const String& cond, const UiThemePalette& th, int hour) {
+    String c = cond;
+    c.toLowerCase();
+    uint16_t sun_col   = uiRgb565(255, 210, 64);
+    uint16_t cloud_col = uiRgb565(220, 234, 255);
+    uint16_t rain_col  = uiRgb565(96, 188, 255);
+    uint16_t bolt_col  = uiRgb565(255, 224, 92);
+    uint16_t moon_col  = uiRgb565(245, 232, 168);
+
+    bool is_night = (hour >= 20 || hour < 6);
+    if (c.indexOf("thunder") >= 0 || c.indexOf("storm") >= 0) {
+        s_ips_canvas.fillSmoothCircle(cx - 5, cy - 3, 6, cloud_col);
+        s_ips_canvas.fillSmoothCircle(cx + 3, cy - 5, 7, cloud_col);
+        s_ips_canvas.fillSmoothCircle(cx + 8, cy - 1, 5, cloud_col);
+        s_ips_canvas.fillRoundRect(cx - 10, cy - 3, 22, 7, 3, cloud_col);
+        s_ips_canvas.fillTriangle(cx + 1, cy + 4, cx - 4, cy + 10, cx + 1, cy + 10, bolt_col);
+        s_ips_canvas.fillTriangle(cx - 1, cy + 9, cx + 4, cy + 9, cx - 2, cy + 15, bolt_col);
+    } else if (c.indexOf("rain") >= 0 || c.indexOf("drizzle") >= 0 || c.indexOf("shower") >= 0) {
+        s_ips_canvas.fillSmoothCircle(cx - 5, cy - 3, 6, cloud_col);
+        s_ips_canvas.fillSmoothCircle(cx + 3, cy - 5, 7, cloud_col);
+        s_ips_canvas.fillSmoothCircle(cx + 8, cy - 1, 5, cloud_col);
+        s_ips_canvas.fillRoundRect(cx - 10, cy - 3, 22, 7, 3, cloud_col);
+        s_ips_canvas.drawLine(cx - 6, cy + 6, cx - 8, cy + 11, rain_col);
+        s_ips_canvas.drawLine(cx, cy + 6, cx - 2, cy + 12, rain_col);
+        s_ips_canvas.drawLine(cx + 6, cy + 6, cx + 4, cy + 11, rain_col);
+    } else if (c.indexOf("cloud") >= 0 || c.indexOf("overcast") >= 0 || c.indexOf("mist") >= 0 || c.indexOf("fog") >= 0) {
+        s_ips_canvas.fillSmoothCircle(cx - 6, cy - 6, 5, is_night ? moon_col : sun_col);
+        s_ips_canvas.fillSmoothCircle(cx - 4, cy + 1, 6, cloud_col);
+        s_ips_canvas.fillSmoothCircle(cx + 3, cy - 1, 7, cloud_col);
+        s_ips_canvas.fillSmoothCircle(cx + 9, cy + 2, 5, cloud_col);
+        s_ips_canvas.fillRoundRect(cx - 9, cy + 1, 22, 7, 3, cloud_col);
+    } else if (is_night) {
+        s_ips_canvas.fillSmoothCircle(cx - 1, cy, 8, moon_col);
+        s_ips_canvas.fillSmoothCircle(cx + 3, cy - 2, 7, th.card);
+        s_ips_canvas.fillCircle(cx + 8, cy - 7, 1, th.accent_secondary);
+        s_ips_canvas.fillCircle(cx + 10, cy + 4, 1, th.warn);
+    } else {
+        s_ips_canvas.fillSmoothCircle(cx, cy, 7, sun_col);
+        for (int i = 0; i < 8; i++) {
+            float a = i * (3.14159265f / 4.0f);
+            int x0 = cx + static_cast<int>(cosf(a) * 9.5f);
+            int y0 = cy + static_cast<int>(sinf(a) * 9.5f);
+            int x1 = cx + static_cast<int>(cosf(a) * 12.5f);
+            int y1 = cy + static_cast<int>(sinf(a) * 12.5f);
+            s_ips_canvas.drawLine(x0, y0, x1, y1, sun_col);
+        }
+    }
+}
+
+static void drawIpsHomeDigital(const UiThemePalette& th, const SettingsData& s) {
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+
+    // Subtle top accent dots
+    for (int x = 12; x < 230; x += 18) {
+        s_ips_canvas.drawPixel(x, 2, th.dim);
+    }
+
+    // Top Status Row
+    if (s.show_status_icons) {
+        s_ips_canvas.setFont(&fonts::Font2);
+        if (s.show_date) {
+            char dStr[24];
+            snprintf(dStr, sizeof(dStr), "%s %d %s", qclock.getDayOfWeekCStr(), qclock.getDay(), qclock.getMonthCStr());
+            drawIpsBentoCard(6, 4, 102, 17, 6, th.card, th.card_border);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString(dStr, 57, 12);
+        }
+
+        int rx = 234;
+        if (s.show_battery) {
+            int pct = battery.readPercentage();
+            bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+            uint16_t bcol = chg ? th.good : ((pct <= 20) ? th.alert : th.good);
+            drawIpsBentoCard(rx - 44, 4, 44, 17, 6, th.card, th.card_border);
+            char bStr[8];
+            snprintf(bStr, sizeof(bStr), "%d%%", pct);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(bcol);
+            s_ips_canvas.drawString(bStr, rx - 22, 12);
+            rx -= 48;
+        }
+
+        bool any_alm = false;
+        for (int i = 0; i < 3; i++) {
+            if (timekeeping.alarmManager.getAlarm(i).enabled) any_alm = true;
+        }
+        if (any_alm) {
+            s_ips_canvas.fillSmoothCircle(rx - 7, 12, 7, th.card);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.warn);
+            s_ips_canvas.drawString("A", rx - 7, 12);
+            rx -= 17;
+        }
+        if (s.hourly_chime_enabled) {
+            s_ips_canvas.fillSmoothCircle(rx - 7, 12, 7, th.card);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.accent_cute);
+            s_ips_canvas.drawString("C", rx - 7, 12);
+            rx -= 17;
+        }
+        if (WiFi.status() == WL_CONNECTED) {
+            s_ips_canvas.fillSmoothCircle(rx - 7, 12, 7, th.card);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.good);
+            s_ips_canvas.drawString("W", rx - 7, 12);
+        }
+    }
+
+    // Center Hero Time Card
+    drawIpsBentoCard(6, 25, 228, 66, 12, th.card, th.card_border);
+
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+
+    s_ips_canvas.setFont(&fonts::Font6);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.text_primary);
+    s_ips_canvas.drawString(hhmm, 88, 59);
+
+    // Seconds Progress Ring
+    int sec = qclock.getSecond();
+    if (sec < 0) sec = 0;
+    const int rcx = 200;
+    const int rcy = 58;
+    s_ips_canvas.fillArc(rcx, rcy, 19, 23, 0, 360, th.dim);
+    int sweep = (sec == 0) ? 8 : (sec * 6);
+    drawIpsArcSweep(rcx, rcy, 19, 23, 270, sweep, th.accent_primary);
+
+    char secStr[4];
+    qclock.getSecondsStr(secStr, sizeof(secStr));
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.accent_primary);
+    s_ips_canvas.drawString(secStr, rcx, is_12h ? 53 : 58);
+    if (is_12h) {
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.accent_cute);
+        s_ips_canvas.drawString(is_pm ? "PM" : "AM", rcx, 66);
+    }
+
+    // Bottom Bento Pills
+    if (s.show_weather_widget) {
+        drawIpsBentoCard(6, 96, 110, 27, 9, th.card, th.card_border);
+        bool has_t = false;
+        float temp = getWatchHomeTemp(has_t);
+        drawIpsWeatherArt(24, 109, getWatchHomeCond(), th, qclock.getHour());
+        char w_buf[16];
+        if (has_t) snprintf(w_buf, sizeof(w_buf), "%.1fC", temp);
+        else snprintf(w_buf, sizeof(w_buf), "--.-C");
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.warn);
+        s_ips_canvas.drawString(w_buf, 42, 109);
+    }
+
+    if (s.show_steps_widget) {
+        drawIpsBentoCard(124, 96, 110, 27, 9, th.card, th.card_border);
+        uint32_t stp = timekeeping.pedometer.getSteps();
+        char s_buf[20];
+        snprintf(s_buf, sizeof(s_buf), "%lu STP", (unsigned long)stp);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_cute);
+        s_ips_canvas.drawString(s_buf, 179, 107);
+        uint32_t goal = (s.step_goal > 0) ? s.step_goal : 10000;
+        int gw = static_cast<int>((stp * 90UL) / goal);
+        if (gw > 90) gw = 90;
+        s_ips_canvas.fillRoundRect(134, 118, 90, 3, 1, th.dim);
+        if (gw > 0) s_ips_canvas.fillRoundRect(134, 118, gw, 3, 1, th.accent_cute);
+    }
+
+    if (!s.show_status_icons && s.show_date) {
+        char dStr[20];
+        qclock.getDateStr(dStr, sizeof(dStr));
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(dStr, 120, 12);
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+
+static void drawIpsHomeAnalog(const UiThemePalette& th, const SettingsData& s) {
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+
+    const int cx = 68;
+    const int cy = 63;
+    const int r_dial = 56;
+
+    // Outer & Inner Dial
+    s_ips_canvas.fillSmoothCircle(cx, cy, r_dial + 2, th.card_border);
+    s_ips_canvas.fillSmoothCircle(cx, cy, r_dial, th.card);
+    s_ips_canvas.drawCircle(cx, cy, r_dial - 4, th.dim);
+
+    // 12 Hour Ticks + Minute Dots
+    for (int i = 0; i < 60; i++) {
+        float ang = i * 6.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
+        if (i % 5 == 0) {
+            bool cardinal = (i % 15 == 0);
+            float r_out = 52.0f;
+            float r_in = cardinal ? 42.0f : 46.0f;
+            int x1 = cx + static_cast<int>(cosf(ang) * r_out);
+            int y1 = cy + static_cast<int>(sinf(ang) * r_out);
+            int x2 = cx + static_cast<int>(cosf(ang) * r_in);
+            int y2 = cy + static_cast<int>(sinf(ang) * r_in);
+            uint16_t tcol = cardinal ? th.accent_primary : th.text_secondary;
+            s_ips_canvas.drawLine(x1, y1, x2, y2, tcol);
+            if (cardinal) {
+                s_ips_canvas.drawLine(x1 + 1, y1, x2 + 1, y2, tcol);
+            }
+        } else {
+            int dx = cx + static_cast<int>(cosf(ang) * 51.0f);
+            int dy = cy + static_cast<int>(sinf(ang) * 51.0f);
+            s_ips_canvas.drawPixel(dx, dy, th.dim);
+        }
+    }
+
+    auto drawTaperedHand = [&](float angle_rad, float len, float base_half_w, uint16_t col) {
+        float cos_a = cosf(angle_rad);
+        float sin_a = sinf(angle_rad);
+        int tip_x = cx + static_cast<int>(cos_a * len);
+        int tip_y = cy + static_cast<int>(sin_a * len);
+        int lx = cx + static_cast<int>(-sin_a * base_half_w);
+        int ly = cy + static_cast<int>(cos_a * base_half_w);
+        int rx = cx - static_cast<int>(-sin_a * base_half_w);
+        int ry = cy - static_cast<int>(cos_a * base_half_w);
+        s_ips_canvas.fillTriangle(lx, ly, rx, ry, tip_x, tip_y, col);
+    };
+
+    float h_val = (qclock.getHour() % 12) + (qclock.getMinute() / 60.0f);
+    float h_ang = h_val * 30.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
+    drawTaperedHand(h_ang, 31.0f, 3.0f, th.text_primary);
+
+    float m_val = qclock.getMinute() + (qclock.getSecond() / 60.0f);
+    float m_ang = m_val * 6.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
+    drawTaperedHand(m_ang, 44.0f, 2.2f, th.accent_secondary);
+
+    int sec = qclock.getSecond();
+    if (sec < 0) sec = 0;
+    float s_ang = sec * 6.0f * (3.14159265f / 180.0f) - (3.14159265f / 2.0f);
+    int sx = cx + static_cast<int>(cosf(s_ang) * 47.0f);
+    int sy = cy + static_cast<int>(sinf(s_ang) * 47.0f);
+    int stx = cx - static_cast<int>(cosf(s_ang) * 10.0f);
+    int sty = cy - static_cast<int>(sinf(s_ang) * 10.0f);
+    s_ips_canvas.drawLine(stx, sty, sx, sy, th.accent_cute);
+    s_ips_canvas.fillSmoothCircle(cx, cy, 4, th.accent_primary);
+    s_ips_canvas.fillCircle(cx, cy, 1, th.bg);
+
+    // Right Complication Stack (x=134..234)
+    if (s.show_date) {
+        drawIpsBentoCard(134, 8, 100, 34, 9, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        s_ips_canvas.setTextColor(th.accent_primary);
+        s_ips_canvas.drawString(qclock.getDayOfWeekCStr(), 143, 14);
+        char d_buf[16];
+        snprintf(d_buf, sizeof(d_buf), "%02d %s", qclock.getDay(), qclock.getMonthCStr());
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(d_buf, 143, 24);
+    }
+
+    if (s.show_battery || s.show_weather_widget) {
+        drawIpsBentoCard(134, 47, 100, 34, 9, th.card, th.card_border);
+        if (s.show_battery) {
+            int pct = battery.readPercentage();
+            uint16_t bcol = (pct <= 20) ? th.alert : th.good;
+            drawIpsArcSweep(150, 64, 8, 11, 270, (pct * 360) / 100, bcol);
+            char b_buf[8];
+            snprintf(b_buf, sizeof(b_buf), "%d%%", pct);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(bcol);
+            s_ips_canvas.drawString(b_buf, 150, 64);
+        }
+        if (s.show_weather_widget) {
+            bool has_t = false;
+            float temp = getWatchHomeTemp(has_t);
+            char w_buf[12];
+            if (has_t) snprintf(w_buf, sizeof(w_buf), "%.0fC", temp);
+            else snprintf(w_buf, sizeof(w_buf), "--C");
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MR_DATUM);
+            s_ips_canvas.setTextColor(th.warn);
+            s_ips_canvas.drawString(w_buf, 226, 64);
+        }
+    }
+
+    if (s.show_steps_widget) {
+        drawIpsBentoCard(134, 86, 100, 36, 9, th.card, th.card_border);
+        uint32_t stp = timekeeping.pedometer.getSteps();
+        char s_buf[16];
+        snprintf(s_buf, sizeof(s_buf), "%lu STP", (unsigned long)stp);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.accent_cute);
+        s_ips_canvas.drawString(s_buf, 184, 98);
+        uint32_t goal = (s.step_goal > 0) ? s.step_goal : 10000;
+        int gw = static_cast<int>((stp * 80UL) / goal);
+        if (gw > 80) gw = 80;
+        s_ips_canvas.fillRoundRect(144, 112, 80, 4, 2, th.dim);
+        if (gw > 0) s_ips_canvas.fillRoundRect(144, 112, gw, 4, 2, th.accent_cute);
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+
+static void drawIpsHomeRetro(const UiThemePalette& th, const SettingsData& s) {
+    uint16_t lcd_outer = uiRgb565(12, 22, 18);
+    uint16_t lcd_bg    = uiRgb565(22, 38, 30);
+    uint16_t lcd_dim   = uiRgb565(34, 62, 48);
+    uint16_t lcd_digit = uiRgb565(132, 248, 178);
+    uint16_t lcd_amber = uiRgb565(255, 206, 84);
+
+    s_ips_canvas.fillScreen(lcd_outer);
+    s_ips_canvas.setTextSize(1);
+    drawIpsBentoCard(4, 4, 232, 121, 10, lcd_bg, th.accent_primary);
+    s_ips_canvas.drawRoundRect(7, 7, 226, 115, 8, lcd_dim);
+
+    // Corner decorative bezel rivets
+    s_ips_canvas.fillCircle(12, 12, 2, lcd_dim);
+    s_ips_canvas.fillCircle(228, 12, 2, lcd_dim);
+    s_ips_canvas.fillCircle(12, 117, 2, lcd_dim);
+    s_ips_canvas.fillCircle(228, 117, 2, lcd_dim);
+
+    // Top DOW Pills
+    const char* const DOW_NAMES[] = {"SU", "MO", "TU", "WE", "TH", "FR", "SA"};
+    int cur_dow = qclock.getDayOfWeek();
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    for (int i = 0; i < 7; i++) {
+        int bx = 18 + (i * 22);
+        if (i == cur_dow) {
+            s_ips_canvas.fillSmoothRoundRect(bx - 1, 12, 19, 12, 3, lcd_amber);
+            s_ips_canvas.setTextColor(lcd_outer);
+        } else {
+            s_ips_canvas.drawRoundRect(bx - 1, 12, 19, 12, 3, lcd_dim);
+            s_ips_canvas.setTextColor(th.text_secondary);
+        }
+        s_ips_canvas.drawString(DOW_NAMES[i], bx + 8, 18);
+    }
+
+    if (s.hourly_chime_enabled) {
+        s_ips_canvas.setTextColor(lcd_digit);
+        s_ips_canvas.drawString("CHI", 184, 18);
+    }
+    bool any_alm = false;
+    for (int i = 0; i < 3; i++) {
+        if (timekeeping.alarmManager.getAlarm(i).enabled) any_alm = true;
+    }
+    if (any_alm) {
+        s_ips_canvas.setTextColor(th.alert);
+        s_ips_canvas.drawString("ALM", 210, 18);
+    }
+
+    s_ips_canvas.drawFastHLine(12, 28, 216, lcd_dim);
+
+    // Ghost 7-segment background + Live 7-segment HH:MM
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+
+    s_ips_canvas.setFont(&fonts::Font7);
+    s_ips_canvas.setTextDatum(ML_DATUM);
+    s_ips_canvas.setTextColor(lcd_dim);
+    s_ips_canvas.drawString("88:88", 16, 61);
+    s_ips_canvas.setTextColor(lcd_digit);
+    s_ips_canvas.drawString(hhmm, 16, 61);
+
+    // Seconds Box
+    drawIpsBentoCard(174, 38, 52, 46, 6, lcd_outer, lcd_amber);
+    char secStr[4];
+    qclock.getSecondsStr(secStr, sizeof(secStr));
+    s_ips_canvas.setFont(&fonts::Font4);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(lcd_amber);
+    s_ips_canvas.drawString(secStr, 200, 56);
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextColor(lcd_digit);
+    s_ips_canvas.drawString(is_12h ? (is_pm ? "PM" : "AM") : "24H", 200, 75);
+
+    s_ips_canvas.drawFastHLine(12, 92, 216, lcd_dim);
+
+    // Bottom Telemetry Row
+    s_ips_canvas.setFont(&fonts::Font2);
+    if (s.show_date) {
+        char d_buf[16];
+        snprintf(d_buf, sizeof(d_buf), "%02d-%02d", qclock.getMonth(), qclock.getDay());
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(d_buf, 16, 106);
+    }
+    if (s.show_battery) {
+        int pct = battery.readPercentage();
+        char b_buf[16];
+        snprintf(b_buf, sizeof(b_buf), "BAT %d%%", pct);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor((pct <= 20) ? th.alert : lcd_amber);
+        s_ips_canvas.drawString(b_buf, 114, 106);
+    }
+    if (s.show_steps_widget) {
+        char s_buf[16];
+        snprintf(s_buf, sizeof(s_buf), "%lu STP", (unsigned long)timekeeping.pedometer.getSteps());
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(lcd_digit);
+        s_ips_canvas.drawString(s_buf, 224, 106);
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+
+static void drawIpsHomeMission(const UiThemePalette& th, const SettingsData& s) {
+    uint16_t tac_bg    = uiRgb565(4, 10, 14);
+    uint16_t tac_card  = uiRgb565(10, 22, 28);
+    uint16_t tac_cyan  = uiRgb565(0, 225, 255);
+    uint16_t tac_em    = uiRgb565(0, 255, 140);
+    uint16_t tac_amber = uiRgb565(255, 188, 0);
+
+    s_ips_canvas.fillScreen(tac_bg);
+    s_ips_canvas.setTextSize(1);
+    for (int y = 4; y < 126; y += 6) {
+        s_ips_canvas.drawFastHLine(0, y, 240, uiRgb565(7, 15, 20));
+    }
+
+    // Corner HUD Brackets
+    s_ips_canvas.fillRect(4, 4, 14, 2, tac_cyan);
+    s_ips_canvas.fillRect(4, 4, 2, 14, tac_cyan);
+    s_ips_canvas.fillRect(222, 4, 14, 2, tac_cyan);
+    s_ips_canvas.fillRect(234, 4, 2, 14, tac_cyan);
+    s_ips_canvas.fillRect(4, 122, 14, 2, tac_cyan);
+    s_ips_canvas.fillRect(4, 110, 2, 14, tac_cyan);
+    s_ips_canvas.fillRect(222, 122, 14, 2, tac_cyan);
+    s_ips_canvas.fillRect(234, 110, 2, 14, tac_cyan);
+
+    // Top Telemetry Bar
+    OrientationData o = sensors.getOrientation();
+    int hdg = (static_cast<int>(o.yaw) % 360 + 360) % 360;
+    int alt = sensors.isBmeOk() ? static_cast<int>(sensors.getEnvData().altitude) : 0;
+    char hud_top[36];
+    snprintf(hud_top, sizeof(hud_top), "HDG %03dM  ALT %dm", hdg, alt);
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextDatum(ML_DATUM);
+    s_ips_canvas.setTextColor(tac_cyan);
+    s_ips_canvas.drawString(hud_top, 12, 14);
+
+    if (s.show_battery) {
+        int pct = battery.readPercentage();
+        char b_buf[12];
+        snprintf(b_buf, sizeof(b_buf), "%d%%", pct);
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor((pct <= 20) ? th.alert : tac_em);
+        s_ips_canvas.drawString(b_buf, 228, 14);
+    }
+
+    // Center Time Panel
+    drawIpsBentoCard(10, 25, 220, 48, 6, tac_card, th.dim);
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+    char secStr[4];
+    qclock.getSecondsStr(secStr, sizeof(secStr));
+    char full_time[14];
+    snprintf(full_time, sizeof(full_time), "%s:%s", hhmm, secStr);
+
+    s_ips_canvas.setFont(&fonts::Font4);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(tac_em);
+    s_ips_canvas.drawString(full_time, 120, 49);
+
+    // Mini Attitude Roll Indicator
+    int roll_bar = static_cast<int>(o.roll * 0.4f);
+    if (roll_bar < -12) roll_bar = -12;
+    if (roll_bar > 12) roll_bar = 12;
+    s_ips_canvas.drawLine(18, 49 - roll_bar, 32, 49 + roll_bar, tac_cyan);
+    s_ips_canvas.drawCircle(25, 49, 9, th.dim);
+
+    // Objective Steps Bar
+    uint32_t stp = timekeeping.pedometer.getSteps();
+    uint32_t goal = (s.step_goal > 0) ? s.step_goal : 10000;
+    char stp_buf[32];
+    snprintf(stp_buf, sizeof(stp_buf), "OBJ STP %lu / %lu", (unsigned long)stp, (unsigned long)goal);
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    s_ips_canvas.setTextColor(th.text_secondary);
+    s_ips_canvas.drawString(stp_buf, 12, 78);
+
+    s_ips_canvas.drawRoundRect(12, 88, 216, 10, 3, tac_cyan);
+    int bar_w = static_cast<int>((stp * 212UL) / goal);
+    if (bar_w > 212) bar_w = 212;
+    if (bar_w > 0) {
+        s_ips_canvas.fillRoundRect(14, 90, bar_w, 6, 2, tac_em);
+    }
+
+    // Footer Status + Date
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextDatum(ML_DATUM);
+    if (timekeeping.stopwatch.isRunning()) {
+        s_ips_canvas.setTextColor(tac_amber);
+        s_ips_canvas.drawString("OP: SW ACTIVE", 12, 111);
+    } else if (timekeeping.timer.isRunning()) {
+        char t_buf[24];
+        snprintf(t_buf, sizeof(t_buf), "TMR %s", CountdownTimer::formatSec(timekeeping.timer.getRemaining()).c_str());
+        s_ips_canvas.setTextColor(tac_amber);
+        s_ips_canvas.drawString(t_buf, 12, 111);
+    } else {
+        s_ips_canvas.setTextColor(tac_cyan);
+        s_ips_canvas.drawString("OP: MISSION READY", 12, 111);
+    }
+
+    if (s.show_date) {
+        char dStr[16];
+        qclock.getDateStr(dStr, sizeof(dStr));
+        s_ips_canvas.setTextDatum(MR_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        s_ips_canvas.drawString(dStr, 228, 111);
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+
+static void drawIpsHomeMochiBuddy(const UiThemePalette& th, const SettingsData& s) {
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+
+    uint32_t now_ms = millis();
+    float bob = sinf(now_ms * 0.0045f) * 2.5f;
+    bool blink = ((now_ms % 3600U) < 140U);
+
+    OrientationData ori = sensors.getOrientation();
+    int look_x = static_cast<int>(ori.roll * 0.12f);
+    int look_y = static_cast<int>(-ori.pitch * 0.10f);
+    if (look_x < -4) look_x = -4;
+    if (look_x > 4) look_x = 4;
+    if (look_y < -3) look_y = -3;
+    if (look_y > 3) look_y = 3;
+
+    int pct = battery.readPercentage();
+    int hr = qclock.getHour();
+    bool sleepy_time = (pct <= 18 || hr >= 23 || hr < 6);
+    bool charging = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+
+    // Left Pod: Mini Cute Mochi Buddy (x=6..106, y=8..122)
+    drawIpsBentoCard(6, 8, 100, 114, 16, th.card, th.accent_primary);
+    // Cute Cat/Mochi Ears
+    int mx = 56;
+    int my = 68 + static_cast<int>(bob);
+    uint16_t ear_outer = th.accent_primary;
+    uint16_t ear_inner = uiRgb565(255, 165, 200);
+    s_ips_canvas.fillTriangle(mx - 30, my - 18, mx - 20, my - 38, mx - 8, my - 24, ear_outer);
+    s_ips_canvas.fillTriangle(mx - 26, my - 21, mx - 20, my - 33, mx - 12, my - 24, ear_inner);
+    s_ips_canvas.fillTriangle(mx + 8, my - 24, mx + 20, my - 38, mx + 30, my - 18, ear_outer);
+    s_ips_canvas.fillTriangle(mx + 12, my - 24, mx + 20, my - 33, mx + 26, my - 21, ear_inner);
+
+    // Mochi Head & Visor
+    uint16_t body_col = th.text_primary;
+    uint16_t visor_col = th.bg;
+    s_ips_canvas.fillSmoothRoundRect(mx - 36, my - 26, 72, 54, 20, body_col);
+    s_ips_canvas.fillSmoothRoundRect(mx - 30, my - 19, 60, 40, 14, visor_col);
+
+    // Rosy Blush Cheeks
+    uint16_t blush = uiRgb565(255, 118, 168);
+    s_ips_canvas.fillSmoothCircle(mx - 19, my + 6, 4, blush);
+    s_ips_canvas.fillSmoothCircle(mx + 19, my + 6, 4, blush);
+
+    // Expressive Eyes
+    uint16_t eye_col = sleepy_time ? th.accent_secondary : th.accent_primary;
+    int lx = mx - 13 + look_x;
+    int rx = mx + 13 + look_x;
+    int ey = my - 4 + look_y;
+    if (blink || sleepy_time) {
+        s_ips_canvas.fillRoundRect(lx - 6, ey, 12, 3, 1, eye_col);
+        s_ips_canvas.fillRoundRect(rx - 6, ey, 12, 3, 1, eye_col);
+    } else {
+        s_ips_canvas.fillSmoothRoundRect(lx - 5, ey - 7, 10, 14, 4, eye_col);
+        s_ips_canvas.fillSmoothRoundRect(rx - 5, ey - 7, 10, 14, 4, eye_col);
+        s_ips_canvas.fillCircle(lx - 2, ey - 3, 2, th.text_primary);
+        s_ips_canvas.fillCircle(rx - 2, ey - 3, 2, th.text_primary);
+    }
+
+    // Cute 'w' Smile
+    s_ips_canvas.drawCircle(mx - 3, my + 9, 3, th.accent_cute);
+    s_ips_canvas.drawCircle(mx + 3, my + 9, 3, th.accent_cute);
+    s_ips_canvas.fillRect(mx - 7, my + 5, 14, 5, visor_col);
+
+    // Floating Mood Badge at Top of Pod
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    if (charging) {
+        s_ips_canvas.setTextColor(th.good);
+        s_ips_canvas.drawString("CHG +", mx, 18);
+    } else if (sleepy_time) {
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString("z Z z", mx + 18, 22);
+    } else {
+        s_ips_canvas.fillCircle(mx + 22, 20, 2, blush);
+        s_ips_canvas.fillCircle(mx + 26, 20, 2, blush);
+        s_ips_canvas.fillTriangle(mx + 20, 21, mx + 28, 21, mx + 24, 25, blush);
+    }
+
+    // Right Column (x=112..234): Time + Bento Pills
+    drawIpsBentoCard(112, 8, 122, 54, 12, th.card, th.card_border);
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+    char secStr[4];
+    qclock.getSecondsStr(secStr, sizeof(secStr));
+
+    s_ips_canvas.setFont(&fonts::Font4);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.text_primary);
+    s_ips_canvas.drawString(hhmm, 158, 28);
+
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextColor(th.accent_primary);
+    s_ips_canvas.drawString(secStr, 214, 26);
+
+    if (s.show_date) {
+        char dStr[20];
+        snprintf(dStr, sizeof(dStr), "%s %02d %s", qclock.getDayOfWeekCStr(), qclock.getDay(), qclock.getMonthCStr());
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(dStr, 173, 50);
+    }
+
+    if (s.show_weather_widget) {
+        drawIpsBentoCard(112, 67, 122, 25, 8, th.card, th.card_border);
+        bool has_t = false;
+        float temp = getWatchHomeTemp(has_t);
+        drawIpsWeatherArt(128, 79, getWatchHomeCond(), th, hr);
+        char w_buf[18];
+        if (has_t) snprintf(w_buf, sizeof(w_buf), "%.1fC  %s", temp, getWatchHomeCond().substring(0, 5).c_str());
+        else snprintf(w_buf, sizeof(w_buf), "--.-C");
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(ML_DATUM);
+        s_ips_canvas.setTextColor(th.warn);
+        s_ips_canvas.drawString(w_buf, 144, 79);
+    }
+
+    if (s.show_battery || s.show_steps_widget) {
+        drawIpsBentoCard(112, 97, 122, 25, 8, th.card, th.card_border);
+        s_ips_canvas.setFont(&fonts::Font0);
+        if (s.show_battery) {
+            char b_buf[10];
+            snprintf(b_buf, sizeof(b_buf), "BAT %d%%", pct);
+            s_ips_canvas.setTextDatum(ML_DATUM);
+            s_ips_canvas.setTextColor((pct <= 20) ? th.alert : th.good);
+            s_ips_canvas.drawString(b_buf, 120, 109);
+        }
+        if (s.show_steps_widget) {
+            char s_buf[14];
+            snprintf(s_buf, sizeof(s_buf), "%lu STP", (unsigned long)timekeeping.pedometer.getSteps());
+            s_ips_canvas.setTextDatum(MR_DATUM);
+            s_ips_canvas.setTextColor(th.accent_cute);
+            s_ips_canvas.drawString(s_buf, 226, 109);
+        }
+    }
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+
+static void drawIpsHomeKawaiiPill(const UiThemePalette& th, const SettingsData& s) {
+    s_ips_canvas.fillScreen(th.bg);
+    s_ips_canvas.setTextSize(1);
+
+    // Tile 1: Main Time & Date Bento (Top-Left)
+    drawIpsBentoCard(6, 6, 154, 76, 14, th.card, th.accent_primary);
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+    char secStr[4];
+    qclock.getSecondsStr(secStr, sizeof(secStr));
+
+    s_ips_canvas.setFont(&fonts::Font6);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.text_primary);
+    s_ips_canvas.drawString(hhmm, 83, 35);
+
+    // Date + Seconds Sub-Pill
+    s_ips_canvas.fillSmoothRoundRect(14, 60, 96, 16, 7, th.bg_alt);
+    s_ips_canvas.setFont(&fonts::Font0);
+    if (s.show_date) {
+        char dStr[20];
+        snprintf(dStr, sizeof(dStr), "%s %02d %s", qclock.getDayOfWeekCStr(), qclock.getDay(), qclock.getMonthCStr());
+        s_ips_canvas.setTextColor(th.accent_secondary);
+        s_ips_canvas.drawString(dStr, 62, 68);
+    }
+    s_ips_canvas.fillSmoothRoundRect(114, 60, 38, 16, 7, th.accent_cute);
+    s_ips_canvas.setTextColor(th.bg);
+    if (is_12h) {
+        char spm[8];
+        snprintf(spm, sizeof(spm), "%s%s", secStr, is_pm ? "P" : "A");
+        s_ips_canvas.drawString(spm, 133, 68);
+    } else {
+        s_ips_canvas.drawString(secStr, 133, 68);
+    }
+
+    // Tile 2: Weather Illustration Bento (Top-Right)
+    drawIpsBentoCard(165, 6, 69, 76, 14, th.card, th.card_border);
+    drawIpsWeatherArt(199, 32, getWatchHomeCond(), th, qclock.getHour());
+    bool has_t = false;
+    float temp = getWatchHomeTemp(has_t);
+    char w_buf[12];
+    if (has_t) snprintf(w_buf, sizeof(w_buf), "%.0fC", temp);
+    else snprintf(w_buf, sizeof(w_buf), "--C");
+    s_ips_canvas.setFont(&fonts::Font4);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.warn);
+    s_ips_canvas.drawString(w_buf, 199, 64);
+
+    // Tile 3: Radial Battery Bento (Bottom-Left)
+    drawIpsBentoCard(6, 87, 108, 37, 12, th.card, th.card_border);
+    int pct = battery.readPercentage();
+    bool chg = (M5.Power.isCharging() == m5::Power_Class::is_charging);
+    uint16_t bcol = chg ? th.good : ((pct <= 20) ? th.alert : th.good);
+    s_ips_canvas.fillArc(25, 105, 9, 13, 0, 360, th.dim);
+    drawIpsArcSweep(25, 105, 9, 13, 270, (pct * 360) / 100, bcol);
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextDatum(ML_DATUM);
+    s_ips_canvas.setTextColor(bcol);
+    char b_buf[12];
+    snprintf(b_buf, sizeof(b_buf), "%d%%", pct);
+    s_ips_canvas.drawString(b_buf, 44, 100);
+    s_ips_canvas.setFont(&fonts::Font0);
+    s_ips_canvas.setTextColor(th.text_secondary);
+    s_ips_canvas.drawString(chg ? "CHARGING" : "POWER", 44, 114);
+
+    // Tile 4: Steps Progress Bento (Bottom-Right)
+    drawIpsBentoCard(119, 87, 115, 37, 12, th.card, th.card_border);
+    uint32_t stp = timekeeping.pedometer.getSteps();
+    uint32_t goal = (s.step_goal > 0) ? s.step_goal : 10000;
+    char s_buf[16];
+    snprintf(s_buf, sizeof(s_buf), "%lu STP", (unsigned long)stp);
+    s_ips_canvas.setFont(&fonts::Font2);
+    s_ips_canvas.setTextDatum(MC_DATUM);
+    s_ips_canvas.setTextColor(th.accent_primary);
+    s_ips_canvas.drawString(s_buf, 176, 100);
+    int gw = static_cast<int>((stp * 92UL) / goal);
+    if (gw > 92) gw = 92;
+    s_ips_canvas.fillRoundRect(130, 113, 92, 5, 2, th.dim);
+    if (gw > 0) s_ips_canvas.fillRoundRect(130, 113, gw, 5, 2, th.accent_cute);
+
+    s_ips_canvas.setTextDatum(TL_DATUM);
+    drawIpsBottomStrip(th);
+}
+#endif // QWATCH_M5STICKS3
 
 void DisplayManager::drawHomeDigital() {
     SettingsData& s = settingsManager.get();
@@ -856,6 +1726,13 @@ void DisplayManager::drawHomeDigital() {
         int dw = oled.getStrWidth(dStr);
         oled.drawStr((128 - dw) / 2, 50, dStr);
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsHomeDigital(getUiTheme(s.ips_palette_idx), s);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawHomeAnalog() {
@@ -931,6 +1808,13 @@ void DisplayManager::drawHomeAnalog() {
         int sw = oled.getStrWidth(s_buf);
         oled.drawStr(127 - sw, 35, s_buf);
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsHomeAnalog(getUiTheme(s.ips_palette_idx), s);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawHomeRetro() {
@@ -1001,6 +1885,13 @@ void DisplayManager::drawHomeRetro() {
         int sw = oled.getStrWidth(s_buf);
         oled.drawStr(122 - sw, 55, s_buf);
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsHomeRetro(getUiTheme(s.ips_palette_idx), s);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawHomeMission() {
@@ -1061,6 +1952,89 @@ void DisplayManager::drawHomeMission() {
         int dw = oled.getStrWidth(dStr);
         oled.drawStr(124 - dw, 60, dStr);
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsHomeMission(getUiTheme(s.ips_palette_idx), s);
+        setIpsFullFrameReady(true);
+    }
+#endif
+}
+
+void DisplayManager::drawHomeMochiBuddy() {
+    SettingsData& s = settingsManager.get();
+
+    // 1-bit shadow / classic OLED fallback (keeps Q-Link mirroring intact)
+    oled.drawRFrame(2, 6, 48, 52, 6);
+    oled.drawBox(12, 22, 6, 10);
+    oled.drawBox(34, 22, 6, 10);
+    oled.drawLine(20, 40, 26, 44);
+    oled.drawLine(26, 44, 32, 40);
+
+    oled.setFont(u8g2_font_logisoso16_tr);
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+    oled.drawStr(56, 28, hhmm);
+
+    oled.setFont(u8g2_font_4x6_tr);
+    if (s.show_date) {
+        char dStr[20];
+        snprintf(dStr, sizeof(dStr), "%s %02d %s", qclock.getDayOfWeekCStr(), qclock.getDay(), qclock.getMonthCStr());
+        oled.drawStr(56, 40, dStr);
+    }
+    if (s.show_battery) {
+        char bStr[12];
+        snprintf(bStr, sizeof(bStr), "BAT %d%%", battery.readPercentage());
+        oled.drawStr(56, 52, bStr);
+    }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsHomeMochiBuddy(getUiTheme(s.ips_palette_idx), s);
+        setIpsFullFrameReady(true);
+    }
+#endif
+}
+
+void DisplayManager::drawHomeKawaiiPill() {
+    SettingsData& s = settingsManager.get();
+
+    // 1-bit shadow / classic OLED fallback
+    oled.drawRFrame(2, 2, 82, 38, 5);
+    oled.drawRFrame(86, 2, 40, 38, 5);
+    oled.drawRFrame(2, 42, 60, 20, 4);
+    oled.drawRFrame(64, 42, 62, 20, 4);
+
+    oled.setFont(u8g2_font_logisoso16_tr);
+    char hhmm[8];
+    bool is_pm = false, is_12h = false;
+    formatHomeTimeHhMm(s, hhmm, sizeof(hhmm), is_pm, is_12h);
+    oled.drawStr(10, 25, hhmm);
+
+    oled.setFont(u8g2_font_4x6_tr);
+    if (s.show_date) {
+        char dStr[16];
+        qclock.getDateStr(dStr, sizeof(dStr));
+        oled.drawStr(10, 36, dStr);
+    }
+    if (s.show_battery) {
+        char bStr[12];
+        snprintf(bStr, sizeof(bStr), "%d%%", battery.readPercentage());
+        oled.drawStr(16, 55, bStr);
+    }
+    if (s.show_steps_widget) {
+        char sStr[16];
+        snprintf(sStr, sizeof(sStr), "%lu", (unsigned long)timekeeping.pedometer.getSteps());
+        oled.drawStr(74, 55, sStr);
+    }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        drawIpsHomeKawaiiPill(getUiTheme(s.ips_palette_idx), s);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppClock() {
@@ -1080,7 +2054,9 @@ void DisplayManager::drawAppClock() {
 void DisplayManager::drawClockMenu() {
     SettingsData& s = settingsManager.get();
     const char* vals[UICore::CLOCK_MENU_ITEM_COUNT];
-    vals[0] = ui.watch_face_items[s.watch_face_style];
+    int wf = s.watch_face_style;
+    if (wf < 0 || wf >= UICore::WATCH_FACE_COUNT) wf = 0;
+    vals[0] = ui.watch_face_items[wf];
     vals[1] = ">";
     vals[2] = timekeeping.stopwatch.isRunning() ? "RUN" : (timekeeping.stopwatch.isPaused() ? "PAUS" : "");
     vals[3] = timekeeping.timer.isRunning() ? "RUN" : (timekeeping.timer.isExpired() ? "DONE" : "");

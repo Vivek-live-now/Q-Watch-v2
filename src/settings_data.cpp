@@ -64,7 +64,10 @@ void SettingsManager::load() {
         else if (key == "font_style_idx") settings.font_style_idx = val.toInt();
         else if (key == "font_size_idx") settings.font_size_idx = val.toInt();
         else if (key == "fullscreen_timeout_idx") settings.fullscreen_timeout_idx = val.toInt();
-        else if (key == "ips_palette_idx") settings.ips_palette_idx = val.toInt() % IPS_PALETTE_COUNT;
+        else if (key == "ips_palette_idx") {
+            int p = val.toInt();
+            settings.ips_palette_idx = (p >= 0 && p < IPS_PALETTE_COUNT) ? p : 0;
+        }
         else if (key == "auto_record_enabled") settings.auto_record_enabled = (val == "1");
         else if (key == "auto_record_interval_idx") settings.auto_record_interval_idx = val.toInt();
         else if (key == "auto_record_target_idx") settings.auto_record_target_idx = val.toInt();
@@ -79,7 +82,10 @@ void SettingsManager::load() {
         else if (key == "button_sounds_on") settings.button_sounds_on = (val == "1");
         else if (key == "notifications_on") settings.notifications_on = (val == "1");
         else if (key == "sound_style_idx") settings.sound_style_idx = val.toInt();
-        else if (key == "watch_face_style") settings.watch_face_style = val.toInt();
+        else if (key == "watch_face_style") {
+            int wf = val.toInt();
+            settings.watch_face_style = (wf >= 0 && wf < WATCH_FACE_COUNT) ? wf : 0;
+        }
         else if (key == "show_date") settings.show_date = (val == "1");
         else if (key == "show_battery") settings.show_battery = (val == "1");
         else if (key == "show_weather_widget") settings.show_weather_widget = (val == "1");
@@ -129,6 +135,13 @@ void SettingsManager::load() {
         prefs.end();
     }
 #endif
+
+    if (settings.ips_palette_idx < 0 || settings.ips_palette_idx >= IPS_PALETTE_COUNT) {
+        settings.ips_palette_idx = 0;
+    }
+    if (settings.watch_face_style < 0 || settings.watch_face_style >= WATCH_FACE_COUNT) {
+        settings.watch_face_style = 0;
+    }
 
     if (!loaded_from_fs) {
         save(); // Write default/restored settings file to LittleFS

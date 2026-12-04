@@ -340,9 +340,9 @@ public:
         "SHOW DATE", "SHOW BATTERY", "WEATHER WIDGET", "STEPS WIDGET", "STATUS ICONS"
     };
 
-    static const int WATCH_FACE_COUNT = 4;
+    static const int WATCH_FACE_COUNT = 6;
     const char* watch_face_items[WATCH_FACE_COUNT] = {
-        "DIGITAL", "ANALOG", "RETRO LCD", "MISSION"
+        "DIGITAL", "ANALOG", "RETRO LCD", "MISSION", "MOCHI", "KAWAII"
     };
 
     bool needsRedraw() const { return needs_redraw; }
@@ -420,7 +420,7 @@ public:
 
     static const int DISPLAY_ITEM_COUNT = 7;
     const char* display_items[DISPLAY_ITEM_COUNT] = {
-        "CONTRAST", "INVERT", "FONT STYLE", "FONT SIZE", "UI OPTIONS", "FULLSCREEN", "IPS COLOR"
+        "CONTRAST", "INVERT", "FONT STYLE", "FONT SIZE", "UI OPTIONS", "FULLSCREEN", "IPS THEME"
     };
 
     static const int SENSORS_ITEM_COUNT = 4;

@@ -1467,7 +1467,8 @@ void UICore::handleClockMenuInput() {
             case 0: // WATCH FACE
                 clock_submenu = ClockSubmenu::FACE_SELECT;
                 clock_selection = settingsManager.get().watch_face_style;
-                clock_scroll_offset = 0;
+                if (clock_selection < 0 || clock_selection >= WATCH_FACE_COUNT) clock_selection = 0;
+                clock_scroll_offset = (clock_selection >= 4) ? (clock_selection - 3) : 0;
                 break;
             case 1: // FACE WIDGETS
                 clock_submenu = ClockSubmenu::FACE_WIDGETS;

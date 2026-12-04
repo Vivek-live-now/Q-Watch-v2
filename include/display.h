@@ -22,7 +22,7 @@ public:
 
 class DisplayManager {
 public:
-    DisplayManager() : mag_history_idx(0), display_dimmed(false), gdma_enabled(true), direct_color_active(false), transition_active(false), transition_type(SIMD_TRANSITION_NONE), transition_start_time(0), transition_duration_ms(120) {
+    DisplayManager() : mag_history_idx(0), display_dimmed(false), gdma_enabled(true), direct_color_active(false), ips_full_frame_ready(false), transition_active(false), transition_type(SIMD_TRANSITION_NONE), transition_start_time(0), transition_duration_ms(120) {
         for(int i=0; i<64; i++) mag_history[i] = 0;
     }
 public:
@@ -56,6 +56,9 @@ public:
     void drawColorBootFrame(int frame_idx, int total_frames);
     void setDirectColorActive(bool active) { direct_color_active = active; }
     bool isDirectColorActive() const { return direct_color_active; }
+    void setIpsFullFrameReady(bool ready) { ips_full_frame_ready = ready; }
+    bool isIpsFullFrameReady() const { return ips_full_frame_ready; }
+    bool isIpsColorMode() const;
 
 private:
     void drawAppHome();
@@ -63,6 +66,8 @@ private:
     void drawHomeAnalog();
     void drawHomeRetro();
     void drawHomeMission();
+    void drawHomeMochiBuddy();
+    void drawHomeKawaiiPill();
 
     void drawAppClock();
     void drawClockMenu();
@@ -169,6 +174,7 @@ private:
     void drawTopStatusBar();
     void drawTacticalOverlay();
     void drawToastOverlay();
+    void drawIpsToastOverlay();
 
     // Dynamic Cute Font Getters
     const uint8_t* getTitleFont() const;
@@ -184,6 +190,7 @@ private:
     bool display_dimmed;
     bool gdma_enabled;
     bool direct_color_active;
+    bool ips_full_frame_ready;
     bool transition_active;
     simd_transition_t transition_type;
     uint32_t transition_start_time;

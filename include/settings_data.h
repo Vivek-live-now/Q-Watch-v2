@@ -42,7 +42,7 @@ struct SettingsData {
     int font_style_idx = 0;       // 0: CUTE ROUNDED, 1: PIXEL RETRO, 2: MODERN TECH
     int font_size_idx = 1;        // 0: SMALL, 1: MEDIUM, 2: LARGE
     int fullscreen_timeout_idx = 0; // 0: OFF, 1: 3s, 2: 5s
-    int ips_palette_idx = 0;      // 0: CYAN, 1: GREEN, 2: AMBER, 3: WHITE
+    int ips_palette_idx = 0;      // 0: KAWAII, 1: CYBER, 2: BENTO, 3: 007 TAC, 4: OLED
 
     // UNIFIED AUTO DATA RECORDING & SENSORS
     bool auto_record_enabled = false;    // Unified master switch (Default: OFF -> zero periodic timer wakeups)
@@ -64,7 +64,7 @@ struct SettingsData {
     int sound_style_idx = 1;      // 0: SILENT, 1: MODERN, 2: TACTICAL, 3: RETRO
 
     // TIMEKEEPING & WATCH SUITE
-    int watch_face_style = 0;     // 0: DIGITAL, 1: ANALOG, 2: RETRO, 3: MISSION
+    int watch_face_style = 0;     // 0: DIGITAL, 1: ANALOG, 2: RETRO, 3: MISSION, 4: MOCHI, 5: KAWAII
     bool show_date = true;
     bool show_battery = true;
     bool show_weather_widget = true;
@@ -98,8 +98,8 @@ static const int POWER_PROFILE_COUNT = 4;
 static const char* const SLEEP_ENGINE_OPTIONS[] = {"LIGHT SLEEP", "DEEP SLEEP", "DISPLAY OFF", "ULP SENTRY"};
 static const int SLEEP_ENGINE_COUNT = 4;
 
-static const char* const WATCH_FACE_OPTIONS[] = {"DIGITAL", "ANALOG", "RETRO LCD", "MISSION"};
-static const int WATCH_FACE_COUNT = 4;
+static const char* const WATCH_FACE_OPTIONS[] = {"DIGITAL", "ANALOG", "RETRO LCD", "MISSION", "MOCHI", "KAWAII"};
+static const int WATCH_FACE_COUNT = 6;
 static const char* const DISPLAY_TIMEOUT_OPTIONS[] = {"10 sec", "30 sec", "1 min", "5 min", "NEVER"};
 static const int DISPLAY_TIMEOUT_COUNT = 5;
 
@@ -152,8 +152,8 @@ static const int FONT_SIZE_COUNT = 3;
 static const char* const FULLSCREEN_TIMEOUT_OPTIONS[] = {"OFF", "3s", "5s"};
 static const int FULLSCREEN_TIMEOUT_COUNT = 3;
 
-static const char* const IPS_PALETTE_OPTIONS[] = {"CYAN", "GREEN", "AMBER", "WHITE"};
-static const int IPS_PALETTE_COUNT = 4;
+static const char* const IPS_PALETTE_OPTIONS[] = {"KAWAII", "CYBER", "BENTO", "007 TAC", "OLED"};
+static const int IPS_PALETTE_COUNT = 5;
 
 static const char* const SOUND_STYLE_OPTIONS[] = {"SILENT", "MODERN", "TACTICAL", "RETRO"};
 static const int SOUND_STYLE_COUNT = 4;
