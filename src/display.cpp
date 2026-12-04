@@ -4690,6 +4690,31 @@ void DisplayManager::drawAppWireframe3D() {
 
 void DisplayManager::drawAppIR() {
     IrSubmenu sub = ui.getIrSubmenu();
+#if QWATCH_M5STICKS3
+    auto drawIpsIrCard = [&](const char* title, const char* badge, uint16_t badge_col, const char* line1, const char* line2, const char* cta, uint16_t cta_col) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        drawIpsHeaderBar(title, badge, th, badge_col);
+        s_ips_canvas.fillSmoothRoundRect(10, 28, 220, 92, 8, th.card);
+        s_ips_canvas.drawRoundRect(10, 28, 220, 92, 8, badge_col);
+        s_ips_canvas.setFont(&fonts::Font2);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        s_ips_canvas.setTextColor(th.text_primary);
+        if (line1) s_ips_canvas.drawString(line1, 120, 48);
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextColor(th.text_secondary);
+        if (line2) s_ips_canvas.drawString(line2, 120, 68);
+        if (cta) {
+            s_ips_canvas.fillSmoothRoundRect(34, 86, 172, 22, 6, cta_col);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.bg);
+            s_ips_canvas.drawString(cta, 120, 97);
+        }
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    };
+#endif
 
     switch (sub) {
         case IrSubmenu::MAIN: {
@@ -4718,6 +4743,50 @@ void DisplayManager::drawAppIR() {
                 oled.drawStr(4, 32, "STATUS: READY / IDLE");
                 oled.drawStr(4, 46, "[OK]: START BLAST");
             }
+#if QWATCH_M5STICKS3
+            if (isIpsColorMode()) {
+                const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                if (irEngine.isTvBGoneRunning()) {
+                    s_ips_canvas.fillScreen(th.bg);
+                    char badge[16];
+                    int pct = irEngine.getTvBGoneProgressPercent();
+                    snprintf(badge, sizeof(badge), "%d%% TX", pct);
+                    drawIpsHeaderBar("TV-B-GONE", badge, th, th.alert);
+
+                    s_ips_canvas.fillSmoothRoundRect(10, 28, 220, 92, 8, th.card);
+                    s_ips_canvas.drawRoundRect(10, 28, 220, 92, 8, th.alert);
+                    s_ips_canvas.fillSmoothRoundRect(20, 35, 76, 16, 4, th.alert);
+                    s_ips_canvas.setFont(&fonts::Font0);
+                    s_ips_canvas.setTextDatum(MC_DATUM);
+                    s_ips_canvas.setTextColor(th.bg);
+                    s_ips_canvas.drawString("BLASTING IR", 58, 43);
+
+                    s_ips_canvas.setFont(&fonts::Font2);
+                    s_ips_canvas.setTextDatum(TL_DATUM);
+                    s_ips_canvas.setTextColor(th.text_primary);
+                    s_ips_canvas.drawString(irEngine.getTvBGoneCurrentBrand().c_str(), 104, 35);
+
+                    char cbuf[32];
+                    snprintf(cbuf, sizeof(cbuf), "CODE %d / %d",
+                             irEngine.getTvBGoneCurrentIndex(),
+                             irEngine.getTvBGoneTotalCount());
+                    s_ips_canvas.setFont(&fonts::Font0);
+                    s_ips_canvas.setTextColor(th.warn);
+                    s_ips_canvas.drawString(cbuf, 20, 62);
+
+                    s_ips_canvas.fillRoundRect(20, 78, 200, 14, 5, th.bg_alt);
+                    int fw = (pct * 196) / 100;
+                    if (fw > 2) s_ips_canvas.fillRoundRect(22, 80, fw, 10, 4, th.alert);
+
+                    s_ips_canvas.setTextColor(th.text_muted);
+                    s_ips_canvas.drawString("[CANCEL] ABORT BLAST", 20, 102);
+                    drawIpsBottomStrip(th);
+                    setIpsFullFrameReady(true);
+                } else {
+                    drawIpsIrCard("TV-B-GONE", "READY", th.good, "UNIVERSAL POWER BLAST", "CYCLES TV POWER OFF CODES", "[OK] START POWER BLAST", th.accent_primary);
+                }
+            }
+#endif
             break;
         }
         case IrSubmenu::CUSTOM_IR: {
@@ -4735,6 +4804,12 @@ void DisplayManager::drawAppIR() {
             int count = rem.buttons.size();
             if (count == 0) {
                 oled.drawStr(10, 36, "(NO BUTTONS)");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard(title.c_str(), "EMPTY", th.warn, "NO IR BUTTONS SAVED", "USE IR READ OR QUICK REMOTE", "PRESS [CANCEL] TO GO BACK", th.accent_secondary);
+                }
+#endif
                 break;
             }
 
@@ -4766,6 +4841,50 @@ void DisplayManager::drawAppIR() {
                 oled.drawFrame(123, 20, 3, scroll_h);
                 oled.drawBox(123, scroll_y, 3, 10);
             }
+#if QWATCH_M5STICKS3
+            if (isIpsColorMode()) {
+                const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                s_ips_canvas.fillScreen(th.bg);
+                char rbadge[16];
+                snprintf(rbadge, sizeof(rbadge), "%d/%d TX", sel + 1, count);
+                drawIpsHeaderBar(title.c_str(), rbadge, th, th.accent_primary);
+
+                for (int r = 0; r < 4; r++) {
+                    int idx = offset + r;
+                    if (idx >= count) break;
+                    int ry = 27 + r * 24;
+                    bool is_sel = (idx == sel);
+                    bool is_parsed = (rem.buttons[idx].type == IrSignalType::PARSED);
+                    uint16_t pcol = is_parsed ? th.accent_secondary : th.accent_cute;
+
+                    s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 7, is_sel ? th.card : th.bg_alt);
+                    if (is_sel) s_ips_canvas.drawRoundRect(6, ry, 218, 21, 7, th.accent_primary);
+                    s_ips_canvas.fillRoundRect(9, ry + 4, 3, 13, 1, pcol);
+
+                    s_ips_canvas.setFont(&fonts::Font2);
+                    s_ips_canvas.setTextDatum(ML_DATUM);
+                    s_ips_canvas.setTextColor(is_sel ? th.text_primary : th.text_secondary);
+                    s_ips_canvas.drawString(rem.buttons[idx].name.c_str(), 17, ry + 10);
+
+                    String tStr = is_parsed ? rem.buttons[idx].protocol : "RAW";
+                    s_ips_canvas.fillSmoothRoundRect(160, ry + 3, 58, 15, 5, is_sel ? pcol : th.bg);
+                    s_ips_canvas.setFont(&fonts::Font0);
+                    s_ips_canvas.setTextDatum(MC_DATUM);
+                    s_ips_canvas.setTextColor(is_sel ? th.bg : pcol);
+                    s_ips_canvas.drawString(tStr.c_str(), 189, ry + 10);
+                }
+                if (count > 4) {
+                    s_ips_canvas.fillRoundRect(229, 28, 5, 92, 2, th.bg_alt);
+                    int th_h = (92 * 4) / count;
+                    if (th_h < 16) th_h = 16;
+                    int th_y = 28 + ((offset * (92 - th_h)) / (count - 4));
+                    s_ips_canvas.fillRoundRect(229, th_y, 5, th_h, 2, th.accent_primary);
+                }
+                s_ips_canvas.setTextDatum(TL_DATUM);
+                drawIpsBottomStrip(th);
+                setIpsFullFrameReady(true);
+            }
+#endif
             break;
         }
         case IrSubmenu::IR_READ:
@@ -4779,22 +4898,40 @@ void DisplayManager::drawAppIR() {
             if (sub == IrSubmenu::IR_READ) {
                 oled.drawStr(4, 34, "POINT REMOTE AT WATCH");
                 oled.drawStr(4, 48, "[OK]: START LEARN");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard("IR READ / DECODE", "RX IDLE", th.accent_secondary, "POINT REMOTE AT WATCH", "38 kHz DEMODULATOR READY", "[OK] START IR CAPTURE", th.accent_primary);
+                }
+#endif
             } else if (sub == IrSubmenu::IR_READ_WAIT) {
                 oled.drawStr(4, 38, "LISTENING FOR IR...");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard("IR READ / DECODE", "RX LIVE", th.good, "LISTENING FOR IR...", "PRESS ANY KEY ON TARGET REMOTE", "[CANCEL] STOP LISTENING", th.warn);
+                }
+#endif
             } else {
                 const IrButton& b = ui.getIrCapturedButton();
+                char buf[32];
                 if (b.type == IrSignalType::PARSED) {
                     oled.drawStr(4, 28, ("PROTO: " + b.protocol).c_str());
-                    char buf[32];
                     snprintf(buf, sizeof(buf), "CMD  : 0x%04X", (uint32_t)b.command);
                     oled.drawStr(4, 40, buf);
                 } else {
                     oled.drawStr(4, 28, "PROTO: UNKNOWN (RAW)");
-                    char buf[32];
                     snprintf(buf, sizeof(buf), "PULSES: %d", (int)b.raw_data.size());
                     oled.drawStr(4, 40, buf);
                 }
                 oled.drawStr(4, 54, "[OK]: TEST TRANSMIT");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    String l1 = (b.type == IrSignalType::PARSED) ? ("PROTO: " + b.protocol) : "PROTO: RAW TIMING";
+                    drawIpsIrCard("IR CAPTURED!", "DECODED", th.good, l1.c_str(), buf, "[OK] TEST TRANSMIT", th.good);
+                }
+#endif
             }
             break;
         }
@@ -4809,17 +4946,35 @@ void DisplayManager::drawAppIR() {
             if (sub == IrSubmenu::QUICK_REMOTE) {
                 oled.drawStr(4, 34, "CREATE VIRTUAL REMOTE");
                 oled.drawStr(4, 48, "[OK]: NAME REMOTE");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard("QUICK REMOTE", "BUILDER", th.accent_cute, "CREATE VIRTUAL REMOTE", "LEARN & SAVE TO /ir/*.ir", "[OK] NAME NEW REMOTE", th.accent_primary);
+                }
+#endif
             } else if (sub == IrSubmenu::QUICK_REMOTE_BUILD) {
                 const IrRemoteFile& rem = ui.getIrActiveRemote();
-                char buf[32];
-                snprintf(buf, sizeof(buf), "REMOTE: %s", rem.name.c_str());
-                oled.drawStr(4, 28, buf);
-                snprintf(buf, sizeof(buf), "BUTTONS: %d", (int)rem.buttons.size());
-                oled.drawStr(4, 40, buf);
+                char buf1[32], buf2[32];
+                snprintf(buf1, sizeof(buf1), "REMOTE: %s", rem.name.c_str());
+                oled.drawStr(4, 28, buf1);
+                snprintf(buf2, sizeof(buf2), "BUTTONS: %d", (int)rem.buttons.size());
+                oled.drawStr(4, 40, buf2);
                 oled.drawStr(4, 54, "[OK]: ADD BUTTON");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard("QUICK REMOTE", "ACTIVE", th.good, buf1, buf2, "[OK] ADD LEARNED BUTTON", th.accent_secondary);
+                }
+#endif
             } else {
                 oled.drawStr(4, 34, "POINT REMOTE & PRESS");
                 oled.drawStr(4, 48, "[WAITING SIGNAL...]");
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard("QUICK REMOTE", "RX WAIT", th.warn, "POINT REMOTE & PRESS", "CAPTURING BUTTON SIGNAL...", "[CANCEL] ABORT CAPTURE", th.warn);
+                }
+#endif
             }
             break;
         }
@@ -4830,119 +4985,115 @@ void DisplayManager::drawAppIR() {
             oled.setFont(u8g2_font_6x10_tr);
             oled.drawStr(4, 32, "CATEGORIES: TV / AC");
             oled.drawStr(4, 48, "[OK]: SEARCH CODES");
+#if QWATCH_M5STICKS3
+            if (isIpsColorMode()) {
+                const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                drawIpsIrCard("UNIVERSAL IR", "DB", th.accent_primary, "CATEGORIES: TV / AC", "LOAD BUILT-IN DEVICE CODES", "[OK] SEARCH / LOAD CODES", th.accent_primary);
+            }
+#endif
             break;
         }
-        case IrSubmenu::RECENT: {
-            oled.setFont(u8g2_font_5x7_tr);
-            oled.drawStr(2, 17, "RECENT IR SIGNALS");
-            oled.drawLine(0, 19, 128, 19);
-
-            std::vector<String> list = irEngine.getRecentList();
-            int count = list.size();
-            oled.setFont(u8g2_font_6x10_tr);
-            if (count == 0) {
-                oled.drawStr(10, 36, "(NO RECENT SIGNALS)");
-                break;
-            }
-
-            int sel = ui.getIrSelection();
-            int offset = ui.getIrScrollOffset();
-            int y_pos = 28;
-
-            for (int i = offset; i < offset + 4 && i < count; i++) {
-                if (i == sel) {
-                    oled.drawBox(2, y_pos - 8, 118, 10);
-                    oled.setDrawColor(0);
-                    oled.drawStr(4, y_pos, list[i].c_str());
-                    oled.setDrawColor(1);
-                } else {
-                    oled.drawStr(4, y_pos, list[i].c_str());
-                }
-                y_pos += 10;
-            }
-            break;
-        }
-        case IrSubmenu::FAVORITES: {
-            oled.setFont(u8g2_font_5x7_tr);
-            oled.drawStr(2, 17, "FAVORITE IR BUTTONS");
-            oled.drawLine(0, 19, 128, 19);
-
-            std::vector<String> list = irEngine.getFavoritesList();
-            int count = list.size();
-            oled.setFont(u8g2_font_6x10_tr);
-            if (count == 0) {
-                oled.drawStr(10, 36, "(NO FAVORITES)");
-                break;
-            }
-
-            int sel = ui.getIrSelection();
-            int offset = ui.getIrScrollOffset();
-            int y_pos = 28;
-
-            for (int i = offset; i < offset + 4 && i < count; i++) {
-                if (i == sel) {
-                    oled.drawBox(2, y_pos - 8, 118, 10);
-                    oled.setDrawColor(0);
-                    oled.drawStr(4, y_pos, list[i].c_str());
-                    oled.setDrawColor(1);
-                } else {
-                    oled.drawStr(4, y_pos, list[i].c_str());
-                }
-                y_pos += 10;
-            }
-            break;
-        }
+        case IrSubmenu::RECENT:
+        case IrSubmenu::FAVORITES:
         case IrSubmenu::IR_FILES: {
+            const char* title = (sub == IrSubmenu::RECENT) ? "RECENT IR SIGNALS"
+                              : (sub == IrSubmenu::FAVORITES) ? "FAVORITE IR BUTTONS"
+                              : "IR FILES (/ir)";
+            const char* empty_msg = (sub == IrSubmenu::RECENT) ? "(NO RECENT SIGNALS)"
+                                  : (sub == IrSubmenu::FAVORITES) ? "(NO FAVORITES)"
+                                  : "(NO .IR FILES)";
+
+            std::vector<String> list;
+            if (sub == IrSubmenu::RECENT) {
+                list = irEngine.getRecentList();
+            } else if (sub == IrSubmenu::FAVORITES) {
+                list = irEngine.getFavoritesList();
+            } else {
+                const std::vector<String>& raw_files = ui.getIrFileList();
+                list.reserve(raw_files.size());
+                for (size_t i = 0; i < raw_files.size(); i++) {
+                    String fname = raw_files[i];
+                    int slash = fname.lastIndexOf('/');
+                    if (slash >= 0) fname = fname.substring(slash + 1);
+                    list.push_back(fname);
+                }
+            }
+
             oled.setFont(u8g2_font_5x7_tr);
-            oled.drawStr(2, 17, "IR FILES (/ir)");
+            oled.drawStr(2, 17, title);
             oled.drawLine(0, 19, 128, 19);
 
-            const std::vector<String>& list = ui.getIrFileList();
-            int count = list.size();
+            int count = (int)list.size();
             oled.setFont(u8g2_font_6x10_tr);
             if (count == 0) {
-                oled.drawStr(10, 36, "(NO .IR FILES)");
+                oled.drawStr(10, 36, empty_msg);
+#if QWATCH_M5STICKS3
+                if (isIpsColorMode()) {
+                    const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                    drawIpsIrCard(title, "0 ITEM", th.text_muted, empty_msg, "SAVE OR SEND IR SIGNALS FIRST", "[CANCEL] BACK TO MENU", th.accent_secondary);
+                }
+#endif
                 break;
             }
 
             int sel = ui.getIrSelection();
             int offset = ui.getIrScrollOffset();
             int y_pos = 28;
-
             for (int i = offset; i < offset + 4 && i < count; i++) {
-                String fname = list[i];
-                int slash = fname.lastIndexOf('/');
-                if (slash >= 0) fname = fname.substring(slash + 1);
-
                 if (i == sel) {
                     oled.drawBox(2, y_pos - 8, 118, 10);
                     oled.setDrawColor(0);
-                    oled.drawStr(4, y_pos, fname.c_str());
+                    oled.drawStr(4, y_pos, list[i].c_str());
                     oled.setDrawColor(1);
                 } else {
-                    oled.drawStr(4, y_pos, fname.c_str());
+                    oled.drawStr(4, y_pos, list[i].c_str());
                 }
                 y_pos += 10;
             }
+#if QWATCH_M5STICKS3
+            if (isIpsColorMode()) {
+                std::vector<const char*> c_items(count);
+                for (int i = 0; i < count; i++) c_items[i] = list[i].c_str();
+                drawIpsStandardMenuImpl(title, c_items.data(), count, sel, offset, nullptr, nullptr);
+                setIpsFullFrameReady(true);
+            }
+#endif
             break;
         }
         case IrSubmenu::IR_LAB: {
             drawStandardMenu("IR SIGNAL LAB", ui.ir_lab_items, UICore::IR_LAB_ITEM_COUNT, ui.getIrSelection(), ui.getIrScrollOffset());
             oled.setFont(u8g2_font_4x6_tr);
-            if (irEngine.isCarrierTestActive()) {
-                char buf[32];
-                snprintf(buf, sizeof(buf), "[CARRIER %d Hz ON]", (int)irEngine.getCarrierFreq());
-                oled.drawStr(4, 62, buf);
+            char lab_buf[40] = "OK:RUN TEST";
+            bool lab_active = irEngine.isCarrierTestActive();
+            if (lab_active) {
+                snprintf(lab_buf, sizeof(lab_buf), "CARRIER %d Hz ON", (int)irEngine.getCarrierFreq());
+                char obuf[44];
+                snprintf(obuf, sizeof(obuf), "[%s]", lab_buf);
+                oled.drawStr(4, 62, obuf);
             } else {
                 String status = irEngine.getLastLabStatus();
                 if (status.length() > 0 && status != "IDLE") {
-                    char buf[36];
-                    snprintf(buf, sizeof(buf), "[%s]", status.c_str());
-                    oled.drawStr(4, 62, buf);
+                    snprintf(lab_buf, sizeof(lab_buf), "%.34s", status.c_str());
+                    char obuf[44];
+                    snprintf(obuf, sizeof(obuf), "[%s]", lab_buf);
+                    oled.drawStr(4, 62, obuf);
                 } else {
                     oled.drawStr(4, 62, "OK:RUN TEST CANCEL:BACK");
                 }
             }
+#if QWATCH_M5STICKS3
+            if (isIpsColorMode()) {
+                const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+                uint16_t pill_col = lab_active ? th.alert : th.accent_secondary;
+                s_ips_canvas.fillSmoothRoundRect(68, 123, 166, 11, 3, pill_col);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(th.bg);
+                s_ips_canvas.drawString(lab_buf, 151, 128);
+                s_ips_canvas.setTextDatum(TL_DATUM);
+                setIpsFullFrameReady(true);
+            }
+#endif
             break;
         }
     }
@@ -7310,6 +7461,72 @@ void DisplayManager::drawBleList() {
     }
 
     drawScrollBar(offset, count);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char hbadge[20];
+        snprintf(hbadge, sizeof(hbadge), "%d DEV", count);
+        drawIpsHeaderBar("BLE SCANNER", hbadge, th, wirelessRecon.isBleScanning() ? th.good : th.accent_secondary);
+
+        if (count == 0) {
+            s_ips_canvas.fillSmoothRoundRect(16, 32, 208, 78, 10, th.card);
+            s_ips_canvas.drawRoundRect(16, 32, 208, 78, 10, th.accent_secondary);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            s_ips_canvas.drawString("NO BLE TARGETS", 120, 56);
+            s_ips_canvas.fillSmoothRoundRect(52, 76, 136, 22, 6, th.accent_secondary);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.bg);
+            s_ips_canvas.drawString("[OK] START BLE SCAN", 120, 87);
+        } else {
+            for (int i = 0; i < 4; i++) {
+                int idx = offset + i;
+                if (idx >= count) break;
+                const BleTarget* tgt = wirelessRecon.getBleTarget(idx);
+                if (!tgt) continue;
+
+                int ry = 27 + i * 24;
+                bool is_sel = (idx == sel);
+                uint16_t sig_col = (tgt->rssi >= -65) ? th.good : ((tgt->rssi >= -80) ? th.warn : th.alert);
+
+                s_ips_canvas.fillSmoothRoundRect(6, ry, 218, 21, 6, is_sel ? th.card : th.bg_alt);
+                if (is_sel) s_ips_canvas.drawRoundRect(6, ry, 218, 21, 6, th.accent_primary);
+                s_ips_canvas.fillRoundRect(9, ry + 4, 3, 13, 1, sig_col);
+
+                s_ips_canvas.setFont(&fonts::Font2);
+                s_ips_canvas.setTextDatum(ML_DATUM);
+                s_ips_canvas.setTextColor(is_sel ? th.text_primary : th.text_secondary);
+                char disp_name[22];
+                const char* raw_nm = tgt->name[0] ? tgt->name : tgt->mac;
+                snprintf(disp_name, sizeof(disp_name), "%.16s", raw_nm);
+                s_ips_canvas.drawString(disp_name, 16, ry + 10);
+
+                // RSSI pill + 4-bar indicator
+                char rbuf[12];
+                snprintf(rbuf, sizeof(rbuf), "%ddB", tgt->rssi);
+                s_ips_canvas.fillSmoothRoundRect(162, ry + 3, 56, 15, 4, th.bg);
+                s_ips_canvas.setFont(&fonts::Font0);
+                s_ips_canvas.setTextDatum(MC_DATUM);
+                s_ips_canvas.setTextColor(sig_col);
+                s_ips_canvas.drawString(rbuf, 190, ry + 10);
+            }
+            if (count > 4) {
+                s_ips_canvas.fillRoundRect(229, 28, 5, 92, 2, th.bg_alt);
+                int th_h = (92 * 4) / count;
+                if (th_h < 16) th_h = 16;
+                int max_off = count - 4;
+                int th_y = 28 + ((offset * (92 - th_h)) / (max_off > 0 ? max_off : 1));
+                s_ips_canvas.fillRoundRect(229, th_y, 5, th_h, 2, th.accent_primary);
+            }
+        }
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawBleRadar() {
@@ -7391,6 +7608,88 @@ void DisplayManager::drawBleRadar() {
         oled.drawStr(62, 28, "NO TARGET");
         oled.drawStr(62, 40, "LOCKED");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        bool locked = wirelessRecon.hasTargetLock();
+        const BleTarget* tgt = locked ? wirelessRecon.getLockedTarget() : nullptr;
+        drawIpsHeaderBar("BLE RADAR", tgt ? "LOCKED" : "SCAN", th, tgt ? th.good : th.accent_secondary);
+
+        // Left circular radar scope
+        const int rcx = 56, rcy = 74, rrad = 44;
+        s_ips_canvas.fillSmoothCircle(rcx, rcy, rrad + 2, th.bg_alt);
+        s_ips_canvas.drawCircle(rcx, rcy, rrad, th.good);
+        s_ips_canvas.drawCircle(rcx, rcy, 30, th.card_border);
+        s_ips_canvas.drawCircle(rcx, rcy, 15, th.card_border);
+        s_ips_canvas.drawFastHLine(rcx - rrad, rcy, rrad * 2, th.card_border);
+        s_ips_canvas.drawFastVLine(rcx, rcy - rrad, rrad * 2, th.card_border);
+
+        // Sweep trail + bright leading beam
+        for (int t = 3; t >= 1; t--) {
+            float ta = sweep - (float)t * 0.14f;
+            s_ips_canvas.drawLine(rcx, rcy, rcx + (int)(rrad * cosf(ta)), rcy + (int)(rrad * sinf(ta)), th.card);
+        }
+        s_ips_canvas.drawLine(rcx, rcy, rcx + (int)(rrad * cosf(sweep)), rcy + (int)(rrad * sinf(sweep)), th.good);
+
+        // Right HUD Panel
+        s_ips_canvas.fillSmoothRoundRect(110, 27, 122, 94, 8, th.card);
+        s_ips_canvas.drawRoundRect(110, 27, 122, 94, 8, tgt ? th.good : th.card_border);
+
+        if (tgt) {
+            float dist = wirelessRecon.getTargetEstimatedDistance(tgt->rssi);
+            float norm = (dist > 12.0f ? 12.0f : dist) / 12.0f;
+            int blip_r = (int)(norm * 34.0f) + 6;
+            int hash = ((uint8_t)tgt->mac[15] * 13 + (uint8_t)tgt->mac[16] * 7) % 360;
+            float bearing = hash * 0.0174532925f;
+            int bpx = rcx + (int)(blip_r * cosf(bearing));
+            int bpy = rcy + (int)(blip_r * sinf(bearing));
+            uint16_t bcol = (tgt->rssi >= -65) ? th.good : ((tgt->rssi >= -80) ? th.warn : th.alert);
+            s_ips_canvas.fillCircle(bpx, bpy, 4, bcol);
+            s_ips_canvas.drawRect(bpx - 6, bpy - 6, 13, 13, th.text_primary);
+
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            s_ips_canvas.setTextColor(th.text_primary);
+            char nm[16];
+            snprintf(nm, sizeof(nm), "%.13s", tgt->name[0] ? tgt->name : (tgt->mac + 6));
+            s_ips_canvas.drawString(nm, 118, 34);
+
+            char dbuf[20];
+            if (dist < 10.0f) snprintf(dbuf, sizeof(dbuf), "DIST %.1fm", dist);
+            else snprintf(dbuf, sizeof(dbuf), "DIST >10m");
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            s_ips_canvas.drawString(dbuf, 118, 56);
+
+            char rbuf[20];
+            snprintf(rbuf, sizeof(rbuf), "RSSI %d dBm", tgt->rssi);
+            s_ips_canvas.setTextColor(bcol);
+            s_ips_canvas.drawString(rbuf, 118, 70);
+
+            int fill_w = (tgt->rssi + 100) * 104 / 65;
+            if (fill_w < 0) fill_w = 0;
+            if (fill_w > 104) fill_w = 104;
+            s_ips_canvas.fillRoundRect(118, 83, 106, 9, 3, th.bg);
+            if (fill_w > 2) s_ips_canvas.fillRoundRect(119, 84, fill_w, 7, 2, bcol);
+
+            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.drawString("[OK] CYCLE TARGET", 118, 102);
+        } else {
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.drawString("NO TARGET", 171, 64);
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.drawString("[OK] SCAN / LOCK", 171, 86);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawWifiSpectrum() {
@@ -7441,6 +7740,54 @@ void DisplayManager::drawWifiSpectrum() {
     }
 
     oled.drawStr(2, 64, "[OK]: RESCAN CHANNELS");
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char sbadge[24];
+        snprintf(sbadge, sizeof(sbadge), "%uAP BEST:%u", wirelessRecon.getTotalApsFound(), best_ch);
+        drawIpsHeaderBar("2.4G SPECTRUM", sbadge, th, th.good);
+
+        s_ips_canvas.fillSmoothRoundRect(6, 26, 228, 82, 8, th.bg_alt);
+        s_ips_canvas.drawFastHLine(12, 54, 216, th.card);
+        s_ips_canvas.drawFastHLine(12, 78, 216, th.card);
+        s_ips_canvas.drawFastHLine(12, 102, 216, th.card_border);
+
+        for (int i = 0; i < 13; i++) {
+            uint8_t ch = i + 1;
+            int bx = 12 + i * 17;
+            uint16_t ap_count = stats[i].ap_count;
+            int bh = ap_count * 10;
+            if (bh > 64) bh = 64;
+            if (bh < 3 && ap_count > 0) bh = 3;
+
+            uint16_t bcol = (ap_count <= 2) ? th.good : ((ap_count <= 5) ? th.warn : th.alert);
+            if (bh > 0) {
+                s_ips_canvas.fillSmoothRoundRect(bx, 102 - bh, 12, bh, 3, bcol);
+            } else {
+                s_ips_canvas.fillRoundRect(bx, 99, 12, 3, 1, th.card_border);
+            }
+            if (ch == best_ch) {
+                int ty = 102 - bh - 5;
+                s_ips_canvas.fillTriangle(bx + 6, ty - 5, bx + 2, ty, bx + 10, ty, th.good);
+            }
+        }
+
+        s_ips_canvas.setFont(&fonts::Font0);
+        s_ips_canvas.setTextDatum(MC_DATUM);
+        for (int i = 0; i < 13; i++) {
+            char cnum[4];
+            snprintf(cnum, sizeof(cnum), "%d", i + 1);
+            s_ips_canvas.setTextColor((i + 1 == best_ch) ? th.good : th.text_muted);
+            s_ips_canvas.drawString(cnum, 18 + i * 17, 114);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawDeauthDetect() {
@@ -7490,6 +7837,72 @@ void DisplayManager::drawDeauthDetect() {
         oled.setFont(u8g2_font_4x6_tr);
         oled.drawStr(4, 63, "UP/DN: CH   OK: RESET");
     }
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        bool atk = wirelessRecon.isAttackDetected();
+        char dbadge[16];
+        snprintf(dbadge, sizeof(dbadge), "CH %u", wirelessRecon.getActiveChannel());
+        drawIpsHeaderBar(atk ? "! DEAUTH ALERT !" : "802.11 SENTRY", dbadge, th, atk ? th.alert : th.good);
+
+        if (atk) {
+            const DeauthAttackEvent& evt = wirelessRecon.getLastAttackEvent();
+            char src_str[18], tgt_str[18], buf[36];
+            WirelessRecon::formatMac(evt.source_mac.bytes, src_str, sizeof(src_str));
+            WirelessRecon::formatMac(evt.target_mac.bytes, tgt_str, sizeof(tgt_str));
+
+            s_ips_canvas.fillSmoothRoundRect(8, 27, 224, 94, 8, th.card);
+            s_ips_canvas.drawRoundRect(8, 27, 224, 94, 8, th.alert);
+
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextColor(th.alert);
+            snprintf(buf, sizeof(buf), "RATE %u/s  TOT %u", wirelessRecon.getDeauthRatePerSec(), wirelessRecon.getDeauthCount());
+            s_ips_canvas.drawString(buf, 16, 33);
+
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.warn);
+            snprintf(buf, sizeof(buf), "ATK: %s", src_str);
+            s_ips_canvas.drawString(buf, 16, 56);
+            s_ips_canvas.setTextColor(th.accent_secondary);
+            snprintf(buf, sizeof(buf), "VIC: %s", tgt_str);
+            s_ips_canvas.drawString(buf, 16, 70);
+            s_ips_canvas.setTextColor(th.text_primary);
+            snprintf(buf, sizeof(buf), "RSSI: %d dBm   REASON: 0x%02X", evt.rssi, evt.reason_code);
+            s_ips_canvas.drawString(buf, 16, 86);
+            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.drawString("[UP/DN] CH   [OK] RESET STATS", 16, 104);
+        } else {
+            s_ips_canvas.fillSmoothRoundRect(8, 27, 224, 94, 8, th.card);
+            s_ips_canvas.drawRoundRect(8, 27, 224, 94, 8, th.good);
+
+            s_ips_canvas.fillSmoothRoundRect(16, 35, 118, 22, 6, th.good);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextDatum(MC_DATUM);
+            s_ips_canvas.setTextColor(th.bg);
+            s_ips_canvas.drawString("ALL CLEAR", 75, 46);
+
+            s_ips_canvas.setTextDatum(TL_DATUM);
+            s_ips_canvas.setFont(&fonts::Font2);
+            s_ips_canvas.setTextColor(th.text_primary);
+            char b1[32], b2[32];
+            snprintf(b1, sizeof(b1), "PROMISCUOUS: CH %u", wirelessRecon.getActiveChannel());
+            snprintf(b2, sizeof(b2), "DEAUTHS LOGGED: %u", wirelessRecon.getDeauthCount());
+            s_ips_canvas.drawString(b1, 16, 65);
+            s_ips_canvas.setTextColor(wirelessRecon.getDeauthCount() > 0 ? th.warn : th.accent_secondary);
+            s_ips_canvas.drawString(b2, 16, 84);
+
+            s_ips_canvas.setFont(&fonts::Font0);
+            s_ips_canvas.setTextColor(th.text_muted);
+            s_ips_canvas.drawString("[UP/DN] CH   [OK] RESET STATS", 16, 106);
+        }
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawPacketMonitor() {
@@ -7539,6 +7952,57 @@ void DisplayManager::drawPacketMonitor() {
         }
     }
     if (data_w > 0) oled.drawBox(4 + mgmt_w + ctrl_w, 59, data_w, 2);
+
+#if QWATCH_M5STICKS3
+    if (isIpsColorMode()) {
+        const UiThemePalette& th = getUiTheme(settingsManager.get().ips_palette_idx);
+        s_ips_canvas.fillScreen(th.bg);
+        char phdr[24], pbadge[20];
+        snprintf(phdr, sizeof(phdr), "PKT MON CH%u", wirelessRecon.getActiveChannel());
+        snprintf(pbadge, sizeof(pbadge), "%u /s", wirelessRecon.getCurrentPacketRate());
+        drawIpsHeaderBar(phdr, pbadge, th, th.accent_primary);
+
+        // Live 64-sample packet sparkline chart
+        s_ips_canvas.fillSmoothRoundRect(6, 26, 228, 56, 6, th.bg_alt);
+        s_ips_canvas.drawFastHLine(10, 54, 220, th.card);
+        for (int i = 0; i < 64; i++) {
+            uint8_t val = history[i];
+            int bh = (val > 48) ? 48 : val;
+            if (bh > 0) {
+                int px = 11 + (i * 218) / 64;
+                uint16_t col = (val > 25) ? th.alert : ((val > 12) ? th.warn : th.accent_secondary);
+                s_ips_canvas.fillRect(px, 79 - bh, 2, bh, col);
+            }
+        }
+
+        // 3-color stacked MGMT / CTRL / DATA composition bar
+        const int bar_w = 224;
+        int mw = (mgmt * bar_w) / 100;
+        int cw = (ctrl * bar_w) / 100;
+        int dw = bar_w - mw - cw;
+        s_ips_canvas.fillRoundRect(8, 87, bar_w, 10, 4, th.bg_alt);
+        if (mw > 0) s_ips_canvas.fillRect(8, 87, mw, 10, th.accent_primary);
+        if (cw > 0) s_ips_canvas.fillRect(8 + mw, 87, cw, 10, th.warn);
+        if (dw > 0) s_ips_canvas.fillRect(8 + mw + cw, 87, dw, 10, th.good);
+        s_ips_canvas.drawRoundRect(8, 87, bar_w, 10, 4, th.card_border);
+
+        // Legend & totals
+        s_ips_canvas.setFont(&fonts::Font0);
+        char l1[20], l2[20], l3[20], l4[20];
+        snprintf(l1, sizeof(l1), "M:%u%%", mgmt);
+        snprintf(l2, sizeof(l2), "C:%u%%", ctrl);
+        snprintf(l3, sizeof(l3), "D:%u%%", data);
+        snprintf(l4, sizeof(l4), "TOT:%u", wirelessRecon.getTotalPackets());
+        s_ips_canvas.setTextColor(th.accent_primary); s_ips_canvas.drawString(l1, 10, 104);
+        s_ips_canvas.setTextColor(th.warn);           s_ips_canvas.drawString(l2, 62, 104);
+        s_ips_canvas.setTextColor(th.good);           s_ips_canvas.drawString(l3, 114, 104);
+        s_ips_canvas.setTextColor(th.text_primary);   s_ips_canvas.drawString(l4, 168, 104);
+
+        s_ips_canvas.setTextDatum(TL_DATUM);
+        drawIpsBottomStrip(th);
+        setIpsFullFrameReady(true);
+    }
+#endif
 }
 
 void DisplayManager::drawAppVibration() {
