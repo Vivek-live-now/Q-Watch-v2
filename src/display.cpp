@@ -29,10 +29,15 @@
 #include "ui_theme.h"
 #include "ui_icons.h"
 
+static bool cs_clip_line(int16_t& x0, int16_t& y0, int16_t& x1, int16_t& y1, int16_t xmin, int16_t ymin, int16_t xmax, int16_t ymax);
+
 #if QWATCH_M5STICKS3
 static void drawIpsBottomStrip(const UiThemePalette& th);
 static void drawIpsBentoCard(int x, int y, int w, int h, int r, uint16_t fill, uint16_t border);
 static void drawIpsArcSweep(int cx, int cy, int r0, int r1, int start_deg, int sweep_deg, uint16_t col);
+static void drawIpsBmeSparkPage(const char* title, const char* badge, const char* value_str,
+                                const float* data, int count, float min_val, float max_val,
+                                uint16_t accent_col);
 static void formatHomeTimeHhMm(const SettingsData& s, char* buf, size_t len, bool& is_pm, bool& is_12h);
 #endif
 
